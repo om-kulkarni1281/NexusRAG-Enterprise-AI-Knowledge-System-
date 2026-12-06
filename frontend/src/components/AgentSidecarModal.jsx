@@ -575,7 +575,7 @@ export default function AgentSidecarModal({
         <div className="flex items-center justify-between px-6 py-3 border-t border-slate-800 bg-slate-900/80">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-[11px] text-slate-400">Specialist Agents Ready (Gemini 3.5 Flash-Lite Active)</span>
+            <span className="text-[11px] text-slate-400">Specialist Agents Ready</span>
           </div>
           <button
             onClick={onClose}
