@@ -29,8 +29,11 @@ Thumbs.db
 .idea/
 
 # Virtual env
+venv/
+.venv/
 envrag/
 
 # Generated data
 backend/eval/results/
+temp_uploads/
 
