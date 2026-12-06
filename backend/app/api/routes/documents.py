@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
 from app.db.models import RoleEnum, User
-from app.db.postgres import get_db
+from app.db.postgres import get_read_db
 from app.schemas.admin import DocumentListResponse, DocumentResponse
 from app.services.admin_service import list_documents, get_document_content, get_document_file_bytes
 
@@ -18,7 +18,7 @@ async def get_document_file_route(
     document_id: str,
     as_pdf: bool = Query(default=False),
     download: bool = Query(default=False),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     current_user: User = Depends(get_current_user),
 ):
     """Authenticated file streaming endpoint returning binary PDF or text data."""
@@ -47,7 +47,7 @@ async def get_document_file_route(
 @router.get("/{document_id}/content")
 async def get_document_content_route(
     document_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     current_user: User = Depends(get_current_user),
 ):
     try:
@@ -71,7 +71,7 @@ async def get_my_documents(
     department: str | None = Query(default=None),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     current_user: User = Depends(get_current_user),
 ):
     if department and current_user.role not in (RoleEnum.admin, RoleEnum.demo_admin):
@@ -98,7 +98,7 @@ async def get_department_documents(
     department: str,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     current_user: User = Depends(get_current_user),
 ):
     dept_lower = department.lower()

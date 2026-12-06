@@ -19,8 +19,9 @@ export default function AdminLoginPage() {
     setError(null)
     setLoading(true)
     try {
-      await login(email, password)
-      const me = await getMe()
+      import('./AdminPage').catch(() => {})
+      const loginData = await login(email, password)
+      const me = loginData?.user ?? (await getMe())
       setUser(me)
       navigate(me.role === 'admin' ? '/admin-panel' : '/chat', { replace: true })
     } catch (err) {

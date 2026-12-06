@@ -1,13 +1,14 @@
+import asyncio
 import json
 import uuid
 from pathlib import Path
-from google import genai
 from google.genai import types
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.models import Document, RoleEnum
+from app.generation.generator import get_client as get_gemini_client
 from app.knowledge_ops.models import (
     ContradictionItem,
     ContradictionScanResult,
@@ -26,21 +27,11 @@ FALLBACK_MODELS = [
 ]
 
 
-def _get_gemini_client() -> genai.Client:
-    return genai.Client(api_key=_s.gemini_api_key)
-
-
-async def scan_contradictions_in_department(
+async def _scan_department_docs(
     db: AsyncSession,
     department: RoleEnum,
+    docs: list[Document],
 ) -> list[ContradictionItem]:
-    """
-    Scans pairs of documents within a department to detect conflicting rules,
-    mismatched limits, contradictory timelines, or conflicting approval roles.
-    """
-    docs_q = select(Document).where(Document.department == department).order_by(Document.uploaded_at.desc())
-    docs = list((await db.scalars(docs_q)).all())
-
     if len(docs) < 2:
         return []
 
@@ -103,10 +94,10 @@ Return ONLY a JSON object in this exact schema:
 }}
 """
 
-    client = _get_gemini_client()
+    client = get_gemini_client()
     for model_name in FALLBACK_MODELS:
         try:
-            response = client.models.generate_content(
+            response = await client.aio.models.generate_content(
                 model=model_name,
                 contents=prompt,
                 config=types.GenerateContentConfig(
@@ -155,6 +146,19 @@ Return ONLY a JSON object in this exact schema:
     ]
 
 
+async def scan_contradictions_in_department(
+    db: AsyncSession,
+    department: RoleEnum,
+) -> list[ContradictionItem]:
+    """
+    Scans pairs of documents within a department to detect conflicting rules,
+    mismatched limits, contradictory timelines, or conflicting approval roles.
+    """
+    docs_q = select(Document).where(Document.department == department).order_by(Document.uploaded_at.desc())
+    docs = list((await db.scalars(docs_q)).all())
+    return await _scan_department_docs(db, department, docs)
+
+
 async def run_full_contradiction_radar(
     db: AsyncSession,
     department: RoleEnum | None = None,
@@ -163,14 +167,24 @@ async def run_full_contradiction_radar(
     Executes a comprehensive contradiction radar scan across all departments or a targeted department.
     """
     dept_list = [department] if department else [RoleEnum.hr, RoleEnum.engineering, RoleEnum.finance]
-    all_contradictions = []
-    total_docs = 0
+    docs_q = (
+        select(Document)
+        .where(Document.department.in_(dept_list))
+        .order_by(Document.uploaded_at.desc())
+    )
+    all_docs = list((await db.scalars(docs_q)).all())
+    docs_by_dept: dict[RoleEnum, list[Document]] = {d: [] for d in dept_list}
+    for doc in all_docs:
+        if doc.department in docs_by_dept:
+            docs_by_dept[doc.department].append(doc)
 
-    for d in dept_list:
-        doc_count = await db.scalar(select(func.count(Document.id)).where(Document.department == d)) or 0
-        total_docs += doc_count
-        items = await scan_contradictions_in_department(db, d)
-        all_contradictions.extend(items)
+    total_docs = len(all_docs)
+
+    # Run department contradiction scans concurrently using async Gemini API
+    dept_results = await asyncio.gather(
+        *[_scan_department_docs(db, d, docs_by_dept[d]) for d in dept_list]
+    )
+    all_contradictions = [item for sub in dept_results for item in sub]
 
     count = len(all_contradictions)
     summary = (

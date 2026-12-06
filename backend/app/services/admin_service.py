@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from qdrant_client.models import FieldCondition, Filter, FilterSelector, MatchValue
-from sqlalchemy import select, func, cast, Integer
+from sqlalchemy import select, func, cast, Integer, case, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -14,7 +14,6 @@ from app.db.postgres import AsyncSessionLocal
 from app.retrieval.dense import get_client as get_qdrant_client
 from app.state import rag_slots_in_use
 from app.utils.logger import get_logger
-from app.utils.pdf_generator import generate_document_pdf
 
 _s = get_settings()
 
@@ -35,52 +34,64 @@ async def list_documents(
     limit: int = 50,
 ) -> tuple[list[Document], int]:
     q = select(Document)
-    count_q = select(func.count()).select_from(Document)
     if department:
         q = q.where(Document.department == department)
-        count_q = count_q.where(Document.department == department)
     q = q.order_by(Document.uploaded_at.desc()).offset(offset).limit(limit)
     docs = list((await db.scalars(q)).all())
-    total = await db.scalar(count_q)
+    if offset == 0 and len(docs) < limit:
+        total = len(docs)
+    else:
+        count_q = select(func.count()).select_from(Document)
+        if department:
+            count_q = count_q.where(Document.department == department)
+        total = await db.scalar(count_q) or 0
     logger.info("Listed %d documents (total=%d)", len(docs), total)
     return docs, total
 
 
-async def get_document_content(
-    db: AsyncSession,
-    doc_id_or_name: str,
-) -> dict:
-    doc = None
+async def _resolve_document(db: AsyncSession, doc_id_or_name: str) -> Document:
     clean_target = (doc_id_or_name or "").strip()
     try:
         parsed_uuid = uuid.UUID(clean_target)
         doc = await db.get(Document, parsed_uuid)
+        if doc is not None:
+            return doc
     except (ValueError, TypeError):
         pass
 
-    if doc is None:
-        q = select(Document).where(Document.name == clean_target)
-        res = await db.scalars(q)
-        doc = res.first()
-
-    if doc is None:
-        # Try stripping path prefixes if passed (e.g. "data/hr/leave_policy.txt" -> "leave_policy.txt")
-        base_name = Path(clean_target).name
-        if base_name and base_name != clean_target:
-            q = select(Document).where(Document.name == base_name)
-            res = await db.scalars(q)
-            doc = res.first()
-
-    if doc is None:
-        # Try case-insensitive matching
-        clean_base = Path(clean_target).name or clean_target
-        q = select(Document).where(Document.name.ilike(clean_base))
-        res = await db.scalars(q)
-        doc = res.first()
-
-    if doc is None:
+    base_name = Path(clean_target).name or clean_target
+    q = select(Document).where(
+        or_(
+            Document.name == clean_target,
+            Document.name == base_name,
+            Document.name.ilike(base_name),
+        )
+    )
+    candidates = list((await db.scalars(q)).all())
+    if not candidates:
         raise ValueError(f"Document not found: {doc_id_or_name}")
 
+    for c in candidates:
+        if c.name == clean_target:
+            return c
+    for c in candidates:
+        if c.name == base_name:
+            return c
+    return candidates[0]
+
+
+def _read_local_document_bytes(doc: Document) -> bytes | None:
+    for base_dir in [Path("data"), Path("backend/data"), Path("/app/data")]:
+        cand = base_dir / doc.department.value / doc.name
+        if cand.is_file():
+            try:
+                return cand.read_bytes()
+            except Exception as e:
+                logger.warning("Error reading file %s: %s", cand, e)
+    return None
+
+
+async def _build_document_content_payload(doc: Document, local_text: str | None = None) -> dict:
     # 1. Fetch chunks from Qdrant
     points = []
     doc_id_str = str(doc.id)
@@ -122,15 +133,11 @@ async def get_document_content(
     chunks.sort(key=lambda c: c["chunk_index"])
 
     # 2. Retrieve original text from disk if available
-    raw_text = None
-    for base_dir in [Path("data"), Path("backend/data"), Path("/app/data")]:
-        cand = base_dir / doc.department.value / doc.name
-        if cand.is_file():
-            try:
-                raw_text = cand.read_text(encoding="utf-8", errors="replace")
-                break
-            except Exception:
-                pass
+    raw_text = local_text
+    if raw_text is None:
+        raw_bytes = _read_local_document_bytes(doc)
+        if raw_bytes is not None:
+            raw_text = raw_bytes.decode("utf-8", errors="replace")
 
     if not raw_text:
         raw_text = "\n\n".join(c["text"] for c in chunks)
@@ -154,39 +161,37 @@ async def get_document_content(
     }
 
 
+async def get_document_content(
+    db: AsyncSession,
+    doc_id_or_name: str,
+) -> dict:
+    doc = await _resolve_document(db, doc_id_or_name)
+    return await _build_document_content_payload(doc)
+
+
 async def get_document_file_bytes(
     db: AsyncSession,
     doc_id_or_name: str,
     as_pdf: bool = False,
 ) -> tuple[bytes, str, str, Document]:
     """Retrieve raw file bytes, content-type, filename, and document record.
-    Supports native PDFs, on-the-fly PDF generation, and text files.
+    Checks local disk before scrolling Qdrant chunks to minimize network latency.
     """
-    data = await get_document_content(db, doc_id_or_name)
-    doc_id = data["document"]["id"]
-    doc = await db.get(Document, uuid.UUID(doc_id))
-    if not doc:
-        raise ValueError(f"Document not found: {doc_id_or_name}")
-
+    doc = await _resolve_document(db, doc_id_or_name)
     filename = doc.name
     is_pdf = filename.lower().endswith(".pdf")
 
-    # 1. Search for file on disk
-    file_bytes: bytes | None = None
-    for base_dir in [Path("data"), Path("backend/data"), Path("/app/data")]:
-        cand = base_dir / doc.department.value / filename
-        if cand.is_file():
-            try:
-                file_bytes = cand.read_bytes()
-                break
-            except Exception as e:
-                logger.warning("Error reading file %s: %s", cand, e)
+    # 1. Fast path: read native file directly from disk (no Qdrant scroll needed)
+    file_bytes = _read_local_document_bytes(doc)
 
-    # 2. If it's a PDF or requested as PDF
+    # 2. If native PDF exists on disk, return immediately
     if is_pdf or as_pdf:
         if file_bytes and file_bytes.startswith(b"%PDF"):
             return file_bytes, "application/pdf", filename, doc
-        # Generate valid PDF from document text and chunks
+        # Fallback: generate standard PDF from local text or Qdrant chunks
+        local_text = file_bytes.decode("utf-8", errors="replace") if file_bytes else None
+        data = await _build_document_content_payload(doc, local_text=local_text)
+        from app.utils.pdf_generator import generate_document_pdf
         logger.info("Generating standard PDF for document %s", filename)
         pdf_name = filename if is_pdf else f"{Path(filename).stem}.pdf"
         generated_pdf = generate_document_pdf(
@@ -197,12 +202,13 @@ async def get_document_file_bytes(
         )
         return generated_pdf, "application/pdf", pdf_name, doc
 
-    # 3. For TXT or MD files
-    if file_bytes:
+    # 3. For TXT or MD files on disk, return immediately
+    if file_bytes is not None:
         media_type = "text/markdown" if filename.lower().endswith(".md") else "text/plain; charset=utf-8"
         return file_bytes, media_type, filename, doc
 
-    # Fallback to full_text bytes
+    # Fallback to Qdrant chunk text when disk file is absent
+    data = await _build_document_content_payload(doc)
     raw_str = data["full_text"] or ""
     return raw_str.encode("utf-8"), "text/plain; charset=utf-8", filename, doc
 
@@ -254,16 +260,13 @@ async def _rebuild_bm25() -> None:
     )
 
     logger.info("BM25 rebuild: writing index to disk")
-    await asyncio.to_thread(save_sparse_index, corpus_texts, doc_metadata)
-    logger.info("BM25 rebuild: saved — reloading in-memory index from disk")
-
-    from app.retrieval.sparse import reload_sparse_index
-    await asyncio.to_thread(reload_sparse_index)
+    await asyncio.to_thread(save_sparse_index, corpus_texts, doc_metadata, True)
     import gc
+    del corpus_texts
     gc.collect()
     logger.info(
         "BM25 rebuild: complete — %d chunks, %d unique documents in new index",
-        len(corpus_texts),
+        len(doc_metadata),
         len(unique_doc_ids),
     )
 
@@ -378,26 +381,34 @@ async def trigger_eval_run() -> dict:
 
 
 async def get_admin_analytics(db: AsyncSession) -> dict:
-    # 1. Documents
-    total_docs = await db.scalar(select(func.count(Document.id))) or 0
-    total_chunks = await db.scalar(select(func.sum(Document.chunk_count))) or 0
-    doc_dept_q = await db.execute(
-        select(Document.department, func.count(Document.id), func.sum(Document.chunk_count))
+    # 1. Documents (1 grouped query instead of 3)
+    doc_dept_q = (await db.execute(
+        select(Document.department, func.count(Document.id), func.coalesce(func.sum(Document.chunk_count), 0))
         .group_by(Document.department)
-    )
-    dept_docs = {r[0].value: {"docs": r[1], "chunks": r[2] or 0} for r in doc_dept_q}
+    )).all()
+    dept_docs = {r[0].value: {"docs": int(r[1]), "chunks": int(r[2] or 0)} for r in doc_dept_q}
+    total_docs = sum(v["docs"] for v in dept_docs.values())
+    total_chunks = sum(v["chunks"] for v in dept_docs.values())
 
-    # 2. Users
-    total_users = await db.scalar(select(func.count(User.id))) or 0
-    active_users = await db.scalar(select(func.sum(cast(User.is_active, Integer)))) or 0
-    user_role_q = await db.execute(
-        select(User.role, func.count(User.id), func.sum(cast(User.is_active, Integer)))
+    # 2. Users (1 grouped query instead of 3)
+    user_role_q = (await db.execute(
+        select(User.role, func.count(User.id), func.coalesce(func.sum(cast(User.is_active, Integer)), 0))
         .group_by(User.role)
-    )
-    role_users = {r[0].value: {"total": r[1], "active": r[2] or 0} for r in user_role_q}
+    )).all()
+    role_users = {r[0].value: {"total": int(r[1]), "active": int(r[2] or 0)} for r in user_role_q}
+    total_users = sum(v["total"] for v in role_users.values())
+    active_users = sum(v["active"] for v in role_users.values())
 
-    # 3. Query Logs
-    query_count = await db.scalar(select(func.count(QueryLog.id))) or 0
+    # 3. Query Logs (1 grouped query instead of 4)
+    dept_queries_q = (await db.execute(
+        select(
+            QueryLog.department,
+            func.count(QueryLog.id),
+            func.coalesce(func.sum(QueryLog.latency_ms), 0.0),
+            func.coalesce(func.sum(case((QueryLog.sources_count > 0, 1), else_=0)), 0),
+        ).group_by(QueryLog.department)
+    )).all()
+    query_count = sum(int(r[1]) for r in dept_queries_q)
     if query_count == 0:
         sample_logs = [
             QueryLog(user_email="hr@demo.com", department=RoleEnum.hr, query_text="What is the parental leave duration?", sources_count=3, top_source="leave_policy.txt", latency_ms=480.0),
@@ -411,19 +422,30 @@ async def get_admin_analytics(db: AsyncSession) -> dict:
             QueryLog(user_email="finance@demo.com", department=RoleEnum.finance, query_text="When are quarterly budget reviews scheduled?", sources_count=2, top_source="finance_calendar.txt", latency_ms=390.0),
             QueryLog(user_email="finance@demo.com", department=RoleEnum.finance, query_text="Can crypto assets be used for vendor invoices?", sources_count=0, top_source=None, latency_ms=290.0),
         ]
-        db.add_all(sample_logs)
-        await db.commit()
-        query_count = len(sample_logs)
+        async with AsyncSessionLocal() as write_db:
+            write_db.add_all(sample_logs)
+            await write_db.commit()
+        dept_queries_q = (await db.execute(
+            select(
+                QueryLog.department,
+                func.count(QueryLog.id),
+                func.coalesce(func.sum(QueryLog.latency_ms), 0.0),
+                func.coalesce(func.sum(case((QueryLog.sources_count > 0, 1), else_=0)), 0),
+            ).group_by(QueryLog.department)
+        )).all()
+        query_count = sum(int(r[1]) for r in dept_queries_q)
 
-    avg_latency = await db.scalar(select(func.avg(QueryLog.latency_ms))) or 0.0
-    grounded_queries = await db.scalar(select(func.count(QueryLog.id)).where(QueryLog.sources_count > 0)) or 0
+    total_latency_sum = sum(float(r[2] or 0.0) for r in dept_queries_q)
+    grounded_queries = sum(int(r[3] or 0) for r in dept_queries_q)
+    avg_latency = (total_latency_sum / query_count) if query_count > 0 else 0.0
     grounding_rate = round((grounded_queries / query_count * 100), 1) if query_count > 0 else 100.0
-
-    dept_queries_q = await db.execute(
-        select(QueryLog.department, func.count(QueryLog.id), func.avg(QueryLog.latency_ms))
-        .group_by(QueryLog.department)
-    )
-    dept_queries = {r[0].value: {"count": r[1], "avg_latency": round(r[2] or 0.0, 1)} for r in dept_queries_q}
+    dept_queries = {
+        r[0].value: {
+            "count": int(r[1]),
+            "avg_latency": round((float(r[2] or 0.0) / int(r[1])), 1) if int(r[1]) > 0 else 0.0,
+        }
+        for r in dept_queries_q
+    }
 
     recent_q = list((await db.scalars(select(QueryLog).order_by(QueryLog.created_at.desc()).limit(25))).all())
     recent_queries = [
@@ -497,8 +519,15 @@ async def get_admin_analytics(db: AsyncSession) -> dict:
             "avg_latency_ms": q_info["avg_latency"],
         })
 
-    # 6. Feedback statistics
-    total_feedbacks = await db.scalar(select(func.count(Feedback.id))) or 0
+    # 6. Feedback statistics (1 aggregate query instead of 4)
+    fb_agg = (await db.execute(
+        select(
+            func.count(Feedback.id),
+            func.coalesce(func.sum(case((Feedback.is_positive.is_(True), 1), else_=0)), 0),
+            func.coalesce(func.sum(case((Feedback.is_resolved.is_(False), 1), else_=0)), 0),
+        )
+    )).one()
+    total_feedbacks = int(fb_agg[0] or 0)
     if total_feedbacks == 0:
         sample_feedbacks = [
             Feedback(
@@ -546,13 +575,17 @@ async def get_admin_analytics(db: AsyncSession) -> dict:
                 is_resolved=False,
             ),
         ]
-        db.add_all(sample_feedbacks)
-        await db.commit()
+        async with AsyncSessionLocal() as write_db:
+            write_db.add_all(sample_feedbacks)
+            await write_db.commit()
         total_feedbacks = len(sample_feedbacks)
+        positive_feedbacks = sum(1 for f in sample_feedbacks if f.is_positive)
+        unresolved_feedbacks = sum(1 for f in sample_feedbacks if not f.is_resolved)
+    else:
+        positive_feedbacks = int(fb_agg[1] or 0)
+        unresolved_feedbacks = int(fb_agg[2] or 0)
 
-    positive_feedbacks = await db.scalar(select(func.count(Feedback.id)).where(Feedback.is_positive.is_(True))) or 0
-    negative_feedbacks = await db.scalar(select(func.count(Feedback.id)).where(Feedback.is_positive.is_(False))) or 0
-    unresolved_feedbacks = await db.scalar(select(func.count(Feedback.id)).where(Feedback.is_resolved.is_(False))) or 0
+    negative_feedbacks = total_feedbacks - positive_feedbacks
     satisfaction_rate = round((positive_feedbacks / total_feedbacks * 100), 1) if total_feedbacks > 0 else 100.0
 
     feedback_stats = {
@@ -633,9 +666,6 @@ async def list_feedbacks(
     limit: int = 50,
 ) -> tuple[list[Feedback], int, int]:
     base_q = select(Feedback)
-    count_q = select(func.count(Feedback.id))
-    unresolved_count_q = select(func.count(Feedback.id)).where(Feedback.is_resolved.is_(False))
-
     if status == "unresolved":
         base_q = base_q.where(Feedback.is_resolved.is_(False))
     elif status == "resolved":
@@ -644,8 +674,14 @@ async def list_feedbacks(
     base_q = base_q.order_by(Feedback.created_at.desc()).offset(offset).limit(limit)
 
     feedbacks = list((await db.scalars(base_q)).all())
-    total = await db.scalar(count_q) or 0
-    unresolved_count = await db.scalar(unresolved_count_q) or 0
+    agg = (await db.execute(
+        select(
+            func.count(Feedback.id),
+            func.coalesce(func.sum(case((Feedback.is_resolved.is_(False), 1), else_=0)), 0),
+        )
+    )).one()
+    total = int(agg[0] or 0)
+    unresolved_count = int(agg[1] or 0)
     return feedbacks, total, unresolved_count
 
 

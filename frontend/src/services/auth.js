@@ -1,4 +1,5 @@
 import api from './api'
+import { clearDocumentCache } from './documents'
 
 export async function login(email, password) {
   const res = await api.post('/auth/login', { email, password })
@@ -16,6 +17,7 @@ export async function signup({ fullName, email, password, department }) {
 }
 
 export async function logout() {
+  clearDocumentCache()
   await api.post('/auth/logout')
 }
 

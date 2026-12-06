@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
 from app.db.models import RoleEnum, User
-from app.db.postgres import get_db
+from app.db.postgres import get_db, get_read_db
 from app.schemas.admin import (
     AnalyticsResponse,
     DocumentListResponse,
@@ -45,7 +45,7 @@ async def get_documents(
     department: RoleEnum | None = Query(default=None),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     docs, total = await list_documents(db, department=department, offset=offset, limit=limit)
@@ -80,7 +80,7 @@ async def remove_document(
 async def get_users(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     users = await list_users(db, offset=offset, limit=limit)
@@ -105,7 +105,7 @@ async def update_user_active(
 async def get_eval_results_route(
     metric_name: str | None = Query(default=None, max_length=64),
     limit: int = Query(default=100, ge=1, le=500),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     rows = await get_eval_results(db, metric_name=metric_name, limit=limit)
@@ -135,7 +135,7 @@ async def post_eval_run(_: User = Depends(_require_admin)):
 
 @router.get("/analytics", response_model=AnalyticsResponse)
 async def get_analytics(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     try:
@@ -154,7 +154,7 @@ async def get_feedbacks(
     status_filter: str = Query(default="all", alias="status"),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     feedbacks, total, unresolved = await list_feedbacks(

@@ -24,9 +24,9 @@ async def calculate_document_decay_scores(
     q = q.order_by(Document.department, Document.name)
     docs = list((await db.scalars(q)).all())
 
-    # Fetch all query logs and feedbacks for correlation
-    logs = list((await db.scalars(select(QueryLog))).all())
-    feedbacks = list((await db.scalars(select(Feedback))).all())
+    # Fetch bounded recent query logs and feedbacks for correlation (protects 512MB RAM)
+    logs = list((await db.scalars(select(QueryLog).order_by(QueryLog.created_at.desc()).limit(1000))).all())
+    feedbacks = list((await db.scalars(select(Feedback).order_by(Feedback.created_at.desc()).limit(500))).all())
 
     now_utc = datetime.now(timezone.utc)
     results = []

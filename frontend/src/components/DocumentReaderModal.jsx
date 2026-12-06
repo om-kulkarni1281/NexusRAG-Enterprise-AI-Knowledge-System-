@@ -1,13 +1,8 @@
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react'
 import { useTheme } from '../context/ThemeContext'
-import { getDocumentContent, getDocumentFileBlob } from '../services/documents'
-import * as pdfjsLib from 'pdfjs-dist'
-import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import PdfViewer from './PdfViewer'
+import { getDocumentContent, getDocumentFileBlob, prefetchDocumentFileBlob } from '../services/documents'
 
-if (typeof window !== 'undefined' && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
-}
+const PdfViewer = lazy(() => import('./PdfViewer'))
 
 const DEPT = {
   hr:          { dot: '#a78bfa', text: '#a78bfa', bg: 'rgba(139,92,246,0.12)', border: 'rgba(139,92,246,0.28)', label: 'Human Resources' },
@@ -81,6 +76,15 @@ export default function DocumentReaderModal({
     let isCancelled = false
     setLoading(true)
     setError(null)
+
+    const looksLikePdf =
+      typeof docIdOrName === 'string'
+        ? docIdOrName.toLowerCase().endsWith('.pdf')
+        : Boolean(docIdOrName?.is_pdf || (docIdOrName?.name || docIdOrName?.filename || '').toLowerCase().endsWith('.pdf'))
+
+    if (looksLikePdf && highlightChunkIndex == null && !highlightChunkId && !highlightSnippet) {
+      prefetchDocumentFileBlob(resolvedDocIdOrName)
+    }
 
     getDocumentContent(resolvedDocIdOrName)
       .then((res) => {
@@ -195,6 +199,13 @@ export default function DocumentReaderModal({
         try {
           const blob = await getDocumentFileBlob(resolvedDocIdOrName)
           if (blob && blob.size > 0) {
+            const [pdfjsLib, workerMod] = await Promise.all([
+              import('pdfjs-dist'),
+              import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+            ])
+            if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
+              pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default
+            }
             const arrayBuffer = await blob.arrayBuffer()
             const loadingTask = pdfjsLib.getDocument({
               data: arrayBuffer,
@@ -728,12 +739,23 @@ export default function DocumentReaderModal({
           )}
 
           {!loading && !error && data && viewMode === 'pdf' && (
-            <PdfViewer
-              docIdOrName={resolvedDocIdOrName}
-              filename={displayTitle}
-              isDark={isDark}
-              onFallbackToChunks={() => setViewMode('chunks')}
-            />
+            <Suspense
+              fallback={
+                <div className="flex flex-col items-center justify-center h-64 gap-3">
+                  <div className={`w-8 h-8 rounded-full border-2 border-t-transparent animate-spin ${isDark ? 'border-sky-400 border-t-white' : 'border-sky-600 border-t-sky-200'}`} />
+                  <p className="text-xs font-medium" style={{ color: isDark ? 'rgba(255,255,255,0.60)' : '#475569' }}>
+                    Initializing PDF renderer...
+                  </p>
+                </div>
+              }
+            >
+              <PdfViewer
+                docIdOrName={resolvedDocIdOrName}
+                filename={displayTitle}
+                isDark={isDark}
+                onFallbackToChunks={() => setViewMode('chunks')}
+              />
+            </Suspense>
           )}
 
           {!loading && !error && data && viewMode === 'chunks' && (!data.chunks || data.chunks.length === 0) && (

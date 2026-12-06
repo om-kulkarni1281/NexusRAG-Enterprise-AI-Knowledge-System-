@@ -107,7 +107,16 @@ async def login(request: Request, body: LoginRequest, response: Response, db: As
     cookie_opts = _get_cookie_opts(request)
     response.set_cookie("access_token", access, max_age=_s.jwt_access_token_expire_minutes * 60, **cookie_opts)
     response.set_cookie("refresh_token", refresh, max_age=_s.jwt_refresh_token_expire_days * 86400, **cookie_opts)
-    return TokenResponse(access_token=access)
+    return TokenResponse(
+        access_token=access,
+        user=UserResponse(
+            id=str(user.id),
+            email=user.email,
+            role=user.role,
+            full_name=user.full_name,
+            is_active=user.is_active,
+        ),
+    )
 
 
 @router.post("/refresh", response_model=TokenResponse)

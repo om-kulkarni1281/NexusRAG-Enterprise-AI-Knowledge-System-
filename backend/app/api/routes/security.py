@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
 from app.db.models import RoleEnum, User
-from app.db.postgres import get_db
+from app.db.postgres import get_read_db
 from app.security.audit_logger import (
     SecurityEventType,
     SecuritySeverity,
@@ -41,7 +41,7 @@ class RevokeSessionsRequest(BaseModel):
 
 @router.get("/summary")
 async def get_summary_endpoint(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     """Retrieve executive security overview metrics and threat distribution."""
@@ -56,7 +56,7 @@ async def get_logs_endpoint(
     search: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     """List paginated security audit trail logs with filtering."""

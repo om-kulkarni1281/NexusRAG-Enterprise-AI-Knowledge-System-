@@ -58,6 +58,12 @@ export default function SecurityAuditTab({ isDemoAdmin = false }) {
   const [selectedSeverity, setSelectedSeverity] = useState('')
   const [selectedEventType, setSelectedEventType] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery), 250)
+    return () => clearTimeout(t)
+  }, [searchQuery])
 
   // Quick Action States
   const [unlockEmail, setUnlockEmail] = useState('')
@@ -68,6 +74,36 @@ export default function SecurityAuditTab({ isDemoAdmin = false }) {
   // Expanded log item for detail inspection
   const [expandedId, setExpandedId] = useState(null)
 
+  const loadSummary = useCallback(async () => {
+    try {
+      const sumData = await fetchSecuritySummary()
+      setSummary(sumData)
+    } catch (err) {
+      console.error('Failed to load security summary:', err)
+    }
+  }, [])
+
+  const loadLogs = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const logsData = await fetchSecurityLogs({
+        eventType: selectedEventType || null,
+        severity: selectedSeverity || null,
+        search: debouncedSearch || '',
+        limit: 50,
+        offset: 0,
+      })
+      setLogs(logsData.items || [])
+      setTotalLogs(logsData.total || 0)
+    } catch (err) {
+      console.error('Failed to load security audit logs:', err)
+      setError('Could not load security audit metrics. Ensure backend is running and you have Admin access.')
+    } finally {
+      setLoading(false)
+    }
+  }, [selectedEventType, selectedSeverity, debouncedSearch])
+
   const loadData = useCallback(async () => {
     setLoading(true)
     setError(null)
@@ -77,7 +113,7 @@ export default function SecurityAuditTab({ isDemoAdmin = false }) {
         fetchSecurityLogs({
           eventType: selectedEventType || null,
           severity: selectedSeverity || null,
-          search: searchQuery || '',
+          search: debouncedSearch || '',
           limit: 50,
           offset: 0,
         }),
@@ -91,11 +127,15 @@ export default function SecurityAuditTab({ isDemoAdmin = false }) {
     } finally {
       setLoading(false)
     }
-  }, [selectedEventType, selectedSeverity, searchQuery])
+  }, [selectedEventType, selectedSeverity, debouncedSearch])
 
   useEffect(() => {
-    loadData()
-  }, [loadData])
+    loadSummary()
+  }, [loadSummary])
+
+  useEffect(() => {
+    loadLogs()
+  }, [loadLogs])
 
   async function handleUnlock(e) {
     e.preventDefault()

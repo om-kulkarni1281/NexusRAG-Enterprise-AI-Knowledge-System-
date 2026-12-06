@@ -23,10 +23,37 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 _s = get_settings()
 
+_sync_qdrant_client: QdrantClient | None = None
+_collection_verified = False
+
+
+def _get_sync_qdrant_client() -> QdrantClient:
+    global _sync_qdrant_client
+    if _sync_qdrant_client is None:
+        if _s.qdrant_url:
+            _sync_qdrant_client = QdrantClient(
+                url=_s.qdrant_url,
+                api_key=_s.qdrant_api_key,
+                check_compatibility=False,
+                timeout=15.0,
+            )
+        else:
+            _sync_qdrant_client = QdrantClient(
+                host=_s.qdrant_host,
+                port=_s.qdrant_port,
+                check_compatibility=False,
+                timeout=15.0,
+            )
+    return _sync_qdrant_client
+
 
 def _ensure_collection(client: QdrantClient, vector_size: int) -> None:
+    global _collection_verified
+    if _collection_verified:
+        return
     existing = [c.name for c in client.get_collections().collections]
     if _s.qdrant_collection in existing:
+        _collection_verified = True
         return
     client.create_collection(
         collection_name=_s.qdrant_collection,
@@ -35,6 +62,7 @@ def _ensure_collection(client: QdrantClient, vector_size: int) -> None:
         optimizers_config=OptimizersConfigDiff(memmap_threshold=20000),
         on_disk_payload=True,
     )
+    _collection_verified = True
     logger.info("Created Qdrant collection %s", _s.qdrant_collection)
 
 
@@ -58,10 +86,7 @@ def ingest_file(
 
     doc_meta = build_doc_meta(file_path, role_access, original_filename=original_filename)
 
-    if _s.qdrant_url:
-        client = QdrantClient(url=_s.qdrant_url, api_key=_s.qdrant_api_key, check_compatibility=False, timeout=10.0)
-    else:
-        client = QdrantClient(host=_s.qdrant_host, port=_s.qdrant_port, check_compatibility=False, timeout=10.0)
+    client = _get_sync_qdrant_client()
 
     # Process and upsert chunks in slices of 16 to avoid large in-memory tensor arrays
     INGEST_BATCH_SIZE = 16
@@ -125,17 +150,14 @@ def rebuild_bm25_index(db: Session | None = None) -> None:
     corpus_texts: list[str] = []
     doc_metadata: list[dict] = []
 
-    if _s.qdrant_url:
-        client = QdrantClient(url=_s.qdrant_url, api_key=_s.qdrant_api_key, check_compatibility=False, timeout=10.0)
-    else:
-        client = QdrantClient(host=_s.qdrant_host, port=_s.qdrant_port, check_compatibility=False, timeout=10.0)
+    client = _get_sync_qdrant_client()
 
     offset = None
     while True:
         batch, next_offset = client.scroll(
             collection_name=_s.qdrant_collection,
             scroll_filter=None,
-            limit=200,
+            limit=500,
             offset=offset,
             with_payload=True,
             with_vectors=False,
@@ -160,11 +182,8 @@ def rebuild_bm25_index(db: Session | None = None) -> None:
         offset = next_offset
 
     try:
-        save_sparse_index(corpus_texts, doc_metadata)
-        from app.retrieval.sparse import reload_sparse_index
-        reload_sparse_index()
+        save_sparse_index(corpus_texts, doc_metadata, update_memory=True)
     finally:
         del corpus_texts
-        del doc_metadata
         gc.collect()
     logger.info("BM25 index rebuilt and reloaded")

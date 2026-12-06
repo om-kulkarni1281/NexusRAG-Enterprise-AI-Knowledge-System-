@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
 from app.db.models import RoleEnum, User
-from app.db.postgres import get_db
+from app.db.postgres import get_db, get_read_db
 from app.knowledge_ops.contradiction_radar import run_full_contradiction_radar
 from app.knowledge_ops.decay_scorer import calculate_document_decay_scores
 from app.knowledge_ops.demand_forecaster import generate_demand_forecast
@@ -36,7 +36,7 @@ def _require_admin(current_user: User = Depends(get_current_user)) -> User:
 
 @router.get("/overview")
 async def get_knowledge_ops_overview(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     """
@@ -67,7 +67,7 @@ async def get_knowledge_ops_overview(
 @router.post("/contradictions/scan", response_model=ContradictionScanResult)
 async def scan_contradictions_endpoint(
     department: RoleEnum | None = Query(default=None),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     """
@@ -87,7 +87,7 @@ async def scan_contradictions_endpoint(
 @router.get("/freshness", response_model=list[DocumentDecayItem])
 async def get_freshness_endpoint(
     department: RoleEnum | None = Query(default=None),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     """
@@ -163,7 +163,7 @@ async def publish_draft_endpoint(
 
 @router.get("/forecast", response_model=list[DemandForecastItem])
 async def get_forecast_endpoint(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     """
@@ -182,7 +182,7 @@ async def get_forecast_endpoint(
 
 @router.get("/health-index", response_model=EnterpriseHealthIndex)
 async def get_health_index_endpoint(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     """

@@ -9,7 +9,7 @@ from app.auth.rbac import get_allowed_collections
 from app.db.models import RoleEnum
 from app.generation.generator import generate, generate_stream
 import app.state as _state
-from app.retrieval.hybrid import hybrid_search
+from app.retrieval.hybrid import hybrid_search, multi_hybrid_search
 from app.retrieval.planner import decompose_query, fuse_multi_query_hits, merge_contiguous_chunks
 from app.retrieval.reranker import rerank
 from app.utils.logger import get_logger
@@ -183,18 +183,16 @@ async def run_query(
             # 1. Agentic Query Planning & Multi-Hop Decomposition
             sub_queries = await decompose_query(retrieval_query, history=history)
 
-            # 2. Parallel or Single-Pass Hybrid Retrieval
+            # 2. Batched Multi-Hop or Single-Pass Hybrid Retrieval
             if len(sub_queries) > 1:
                 logger.info(
-                    "Executing parallel multi-hop retrieval for %d sub-queries: %s",
+                    "Executing batched multi-hop retrieval for %d sub-queries: %s",
                     len(sub_queries),
                     sub_queries,
                 )
-                tasks = [
-                    hybrid_search(sq, allowed_roles, top_k=top_k * 2, focus_doc=focus_doc)
-                    for sq in sub_queries
-                ]
-                sub_hits_list = await asyncio.gather(*tasks)
+                sub_hits_list = await multi_hybrid_search(
+                    sub_queries, allowed_roles, top_k_per_query=top_k * 2, focus_doc=focus_doc
+                )
                 fused = fuse_multi_query_hits(sub_hits_list, top_k=top_k * 3)
             else:
                 fused = await hybrid_search(retrieval_query, allowed_roles, top_k=top_k * 3, focus_doc=focus_doc)
@@ -228,7 +226,6 @@ async def run_query(
     result["sources"] = scrub_sources(result.get("sources", []))
 
     logger.info("RAG query complete role=%s sources=%d", role, len(result["sources"]))
-    gc.collect()
     return result
 
 
@@ -292,18 +289,16 @@ async def run_query_stream(
             # 1. Agentic Query Planning & Multi-Hop Decomposition
             sub_queries = await decompose_query(retrieval_query, history=history)
 
-            # 2. Parallel or Single-Pass Hybrid Retrieval
+            # 2. Batched Multi-Hop or Single-Pass Hybrid Retrieval
             if len(sub_queries) > 1:
                 logger.info(
-                    "Executing parallel multi-hop stream retrieval for %d sub-queries: %s",
+                    "Executing batched multi-hop stream retrieval for %d sub-queries: %s",
                     len(sub_queries),
                     sub_queries,
                 )
-                tasks = [
-                    hybrid_search(sq, allowed_roles, top_k=top_k * 2, focus_doc=focus_doc)
-                    for sq in sub_queries
-                ]
-                sub_hits_list = await asyncio.gather(*tasks)
+                sub_hits_list = await multi_hybrid_search(
+                    sub_queries, allowed_roles, top_k_per_query=top_k * 2, focus_doc=focus_doc
+                )
                 fused = fuse_multi_query_hits(sub_hits_list, top_k=top_k * 3)
             else:
                 fused = await hybrid_search(retrieval_query, allowed_roles, top_k=top_k * 3, focus_doc=focus_doc)

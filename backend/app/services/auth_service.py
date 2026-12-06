@@ -50,7 +50,6 @@ async def authenticate_user(db: AsyncSession, email: str, password: str) -> User
         raise ValueError("Account is inactive")
 
     user.last_login_at = datetime.now(timezone.utc)
-    await db.flush()
     logger.info("Authenticated user %s", clean_email)
     return user
 
@@ -65,7 +64,6 @@ async def create_tokens(db: AsyncSession, user: User) -> tuple[str, str]:
         expires_at=datetime.now(timezone.utc) + timedelta(days=_s.jwt_refresh_token_expire_days),
     )
     db.add(token_record)
-    await db.flush()
     logger.info("Issued tokens for user %s", user.id)
     return access, refresh
 

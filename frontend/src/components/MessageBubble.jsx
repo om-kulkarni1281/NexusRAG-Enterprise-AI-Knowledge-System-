@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { memo, useMemo, useState, useEffect } from 'react'
 import SourceCard from './SourceCard'
 import FeedbackModal from './FeedbackModal'
 import GroundingConfidenceBadge from './GroundingConfidenceBadge'
@@ -119,7 +119,7 @@ function toRichMarkdownHtml(text, isDark) {
   })
 }
 
-export default function MessageBubble({
+const MessageBubble = memo(function MessageBubble({
   role,
   content,
   userRole,
@@ -147,23 +147,31 @@ export default function MessageBubble({
   const [submittingFeedback, setSubmittingFeedback] = useState(false)
 
   // Extract follow-up questions from content or props
-  let cleanContent = content || ''
-  let followUpList = []
+  const { cleanContent, followUpList } = useMemo(() => {
+    let clean = content || ''
+    let followUps = []
 
-  if (!isUser && content) {
-    const delimiter = /---FOLLOW_UPS---|Suggested Follow-ups:|Suggested Questions:/i
-    if (delimiter.test(content)) {
-      const parts = content.split(delimiter)
-      cleanContent = parts[0].trim()
-      if (parts[1]) {
-        followUpList = parts[1]
-          .split('\n')
-          .map((l) => l.replace(/^[-*•\d.]\s*/, '').trim())
-          .filter((l) => l.length > 3)
-          .slice(0, 3)
+    if (!isUser && content) {
+      const delimiter = /---FOLLOW_UPS---|Suggested Follow-ups:|Suggested Questions:/i
+      if (delimiter.test(content)) {
+        const parts = content.split(delimiter)
+        clean = parts[0].trim()
+        if (parts[1]) {
+          followUps = parts[1]
+            .split('\n')
+            .map((l) => l.replace(/^[-*•\d.]\s*/, '').trim())
+            .filter((l) => l.length > 3)
+            .slice(0, 3)
+        }
       }
     }
-  }
+
+    if (!isUser && followUps.length === 0 && suggestedQuestions && suggestedQuestions.length > 0) {
+      followUps = suggestedQuestions.slice(0, 3)
+    }
+
+    return { cleanContent: clean, followUpList: followUps }
+  }, [content, isUser, suggestedQuestions])
 
   const isError = Boolean(
     isErrorProp ||
@@ -181,21 +189,23 @@ export default function MessageBubble({
     ))
   )
 
-  if (!isUser && (!followUpList || followUpList.length === 0) && suggestedQuestions && suggestedQuestions.length > 0) {
-    followUpList = suggestedQuestions.slice(0, 3)
-  }
+  const renderedHtml = useMemo(() => {
+    if (isUser || isError) return ''
+    return toRichMarkdownHtml(cleanContent, isDark)
+  }, [cleanContent, isDark, isUser, isError])
 
-  const unique = !isUser && sources && sources.length > 0
-    ? Array.from(
-        sources.reduce((map, s) => {
-          const key = s.source || 'unknown'
-          if (!map.has(key) || (s.rerank_score ?? 0) > (map.get(key).rerank_score ?? 0)) {
-            map.set(key, s)
-          }
-          return map
-        }, new Map()).values()
-      ).filter((s) => (s.rerank_score ?? 0) >= 5)
-    : []
+  const unique = useMemo(() => {
+    if (isUser || !sources || sources.length === 0) return []
+    return Array.from(
+      sources.reduce((map, s) => {
+        const key = s.source || 'unknown'
+        if (!map.has(key) || (s.rerank_score ?? 0) > (map.get(key).rerank_score ?? 0)) {
+          map.set(key, s)
+        }
+        return map
+      }, new Map()).values()
+    ).filter((s) => (s.rerank_score ?? 0) >= 5)
+  }, [isUser, sources])
 
   function handleContentClick(e) {
     const codeBtn = e.target.closest('[data-code]')
@@ -410,7 +420,7 @@ export default function MessageBubble({
               </div>
             </div>
           ) : (
-            <div dangerouslySetInnerHTML={{ __html: toRichMarkdownHtml(cleanContent, isDark) }} />
+            <div dangerouslySetInnerHTML={{ __html: renderedHtml }} />
           )}
         </div>
       </div>
@@ -675,4 +685,6 @@ export default function MessageBubble({
       `}</style>
     </div>
   )
-}
+})
+
+export default MessageBubble

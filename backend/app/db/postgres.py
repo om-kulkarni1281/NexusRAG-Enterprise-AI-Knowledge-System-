@@ -15,12 +15,13 @@ engine = create_async_engine(
     connect_args={
         "statement_cache_size": 0,
         "prepared_statement_cache_size": 0,
+        "timeout": 15,
     },
     # Lean connection pool prevents socket/buffer memory exhaustion on 512MB RAM
-    pool_size=int(os.getenv("DB_POOL_SIZE", "3")),
-    max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "3")),
-    pool_pre_ping=True,
-    pool_recycle=300,
+    pool_size=int(os.getenv("DB_POOL_SIZE", "4")),
+    max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "4")),
+    pool_pre_ping=False,
+    pool_recycle=90,
     echo=_settings.app_env == "development",
 )
 
@@ -32,6 +33,29 @@ AsyncSessionLocal = async_sessionmaker(
 
 
 async def init_db() -> None:
+    # Fast-path verification in AUTOCOMMIT mode: 1 network round-trip if schema + RLS already exist
+    try:
+        async with engine.connect() as conn:
+            await conn.execution_options(isolation_level="AUTOCOMMIT")
+            check = await conn.execute(text("""
+                SELECT
+                  (SELECT count(*) FROM pg_class c
+                   JOIN pg_namespace n ON n.oid = c.relnamespace
+                   WHERE n.nspname = 'public'
+                     AND c.relname IN ('users','refresh_tokens','documents','query_logs','feedbacks','security_audit_logs','eval_results')
+                     AND c.relrowsecurity = true) AS rls_tables,
+                  (SELECT count(*) FROM information_schema.columns
+                   WHERE table_schema = 'public'
+                     AND table_name = 'users'
+                     AND column_name IN ('full_name', 'last_login_at')) AS user_cols
+            """))
+            row = check.first()
+            if row and row.rls_tables == 7 and row.user_cols == 2:
+                logger.info("Database schema and RLS verified (fast path)")
+                return
+    except Exception as e:
+        logger.debug("Fast schema verification fallback to full init_db: %s", e)
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         try:
@@ -59,3 +83,10 @@ async def get_db() -> AsyncSession:
         except Exception:
             await session.rollback()
             raise
+
+
+async def get_read_db() -> AsyncSession:
+    """Lightweight read-only session in AUTOCOMMIT mode (no BEGIN/COMMIT round-trips)."""
+    async with AsyncSessionLocal() as session:
+        await session.connection(execution_options={"isolation_level": "AUTOCOMMIT"})
+        yield session

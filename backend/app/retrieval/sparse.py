@@ -59,15 +59,19 @@ def reload_sparse_index() -> None:
     logger.info("BM25 index reloaded from disk with %d documents", len(_doc_store))
 
 
-def save_sparse_index(corpus_texts: list[str], doc_metadata: list[dict]) -> None:
+def save_sparse_index(corpus_texts: list[str], doc_metadata: list[dict], update_memory: bool = False) -> None:
+    global _retriever, _doc_store
     index_path = _get_index_path()
     index_path.mkdir(parents=True, exist_ok=True)
     retriever = bm25s.BM25()
-    tokens = bm25s.tokenize(corpus_texts)
-    retriever.index(tokens)
+    tokens = bm25s.tokenize(corpus_texts, show_progress=False)
+    retriever.index(tokens, show_progress=False)
     retriever.save(str(index_path))
     with open(index_path / "doc_store.json", "w") as f:
         json.dump(doc_metadata, f)
+    if update_memory:
+        _retriever = retriever
+        _doc_store = doc_metadata
     logger.info("BM25 index saved with %d documents", len(corpus_texts))
 
 
@@ -81,8 +85,8 @@ def sparse_search(
         logger.info("Sparse index not available, returning empty results")
         return []
 
-    tokens = bm25s.tokenize([query])
-    raw_results, scores = _retriever.retrieve(tokens, k=min(top_k * 3, len(_doc_store)))
+    tokens = bm25s.tokenize([query], show_progress=False)
+    raw_results, scores = _retriever.retrieve(tokens, k=min(top_k * 3, len(_doc_store)), show_progress=False)
 
     hits = []
     for idx, score in zip(raw_results[0], scores[0]):

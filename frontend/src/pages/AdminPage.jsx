@@ -1,14 +1,16 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
 import BackHomeButton from '../components/BackHomeButton'
 import UserProfileMenu from '../components/UserProfileMenu'
-import AnalyticsTab from '../components/AnalyticsTab'
-import ObservabilityTab from '../components/ObservabilityTab'
-import KnowledgeOpsTab from '../components/KnowledgeOpsTab'
-import SecurityAuditTab from '../components/SecurityAuditTab'
-import DocumentReaderModal from '../components/DocumentReaderModal'
 import api from '../services/api'
+import { clearDocumentCache } from '../services/documents'
+
+const AnalyticsTab = lazy(() => import('../components/AnalyticsTab'))
+const ObservabilityTab = lazy(() => import('../components/ObservabilityTab'))
+const KnowledgeOpsTab = lazy(() => import('../components/KnowledgeOpsTab'))
+const SecurityAuditTab = lazy(() => import('../components/SecurityAuditTab'))
+const DocumentReaderModal = lazy(() => import('../components/DocumentReaderModal'))
 
 const DEPARTMENTS = ['hr', 'engineering', 'finance']
 
@@ -294,6 +296,7 @@ export default function AdminPage() {
     setDeleteError(null)
     try {
       await api.delete(`/admin/documents/${id}`)
+      clearDocumentCache()
       setDocs((prev) => prev.filter((d) => d.id !== id))
     } catch (err) {
       setDeleteError(err.response?.data?.detail ?? 'Delete failed.')
@@ -313,6 +316,7 @@ export default function AdminPage() {
     form.append('department', uploadDept)
     try {
       await api.post('/ingest', form)
+      clearDocumentCache()
       setUploadFile(null)
       if (fileRef.current) fileRef.current.value = ''
       setUploadSuccess(true)
@@ -427,26 +431,28 @@ export default function AdminPage() {
           ))}
         </div>
 
-        {tab === 'analytics' && (
-          <AnalyticsTab
-            data={analytics}
-            loading={analyticsLoading}
-            error={analyticsError}
-            onRefresh={fetchAnalytics}
-          />
-        )}
+        <Suspense fallback={<Spinner />}>
+          {tab === 'analytics' && (
+            <AnalyticsTab
+              data={analytics}
+              loading={analyticsLoading}
+              error={analyticsError}
+              onRefresh={fetchAnalytics}
+            />
+          )}
 
-        {tab === 'security' && (
-          <SecurityAuditTab isDemoAdmin={isDemoAdmin} />
-        )}
+          {tab === 'security' && (
+            <SecurityAuditTab isDemoAdmin={isDemoAdmin} />
+          )}
 
-        {tab === 'observability' && (
-          <ObservabilityTab isDemoAdmin={isDemoAdmin} />
-        )}
+          {tab === 'observability' && (
+            <ObservabilityTab isDemoAdmin={isDemoAdmin} />
+          )}
 
-        {tab === 'knowledge_ops' && (
-          <KnowledgeOpsTab isDemoAdmin={isDemoAdmin} />
-        )}
+          {tab === 'knowledge_ops' && (
+            <KnowledgeOpsTab isDemoAdmin={isDemoAdmin} />
+          )}
+        </Suspense>
 
         {tab === 'documents' && (
           <div className="space-y-6">
@@ -782,11 +788,15 @@ export default function AdminPage() {
         )}
       </div>
 
-      <DocumentReaderModal
-        isOpen={!!readerDoc}
-        onClose={() => setReaderDoc(null)}
-        docIdOrName={readerDoc}
-      />
+      <Suspense fallback={null}>
+        {readerDoc && (
+          <DocumentReaderModal
+            isOpen={!!readerDoc}
+            onClose={() => setReaderDoc(null)}
+            docIdOrName={readerDoc}
+          />
+        )}
+      </Suspense>
     </div>
   )
 }

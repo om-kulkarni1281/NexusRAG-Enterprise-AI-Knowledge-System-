@@ -12,7 +12,7 @@ from app.api.routes import admin, agents, auth, documents, feedback, health, ing
 from app.config import configure_langsmith, get_settings
 from app.db.postgres import close_db, init_db
 from app.generation.generator import load_generator
-from app.retrieval.dense import load_dense_client
+from app.retrieval.dense import get_client as get_qdrant_client, load_dense_client
 from app.retrieval.embedder import load_embedder
 from app.retrieval.reranker import load_reranker
 from app.retrieval.sparse import load_sparse_index
@@ -24,6 +24,15 @@ logger = get_logger(__name__)
 _s = get_settings()
 
 
+async def _warmup_qdrant() -> None:
+    """Establish Qdrant HTTPS connection pool asynchronously after startup."""
+    try:
+        await get_qdrant_client().get_collections()
+        logger.debug("Qdrant client connection warmed up")
+    except Exception as exc:
+        logger.debug("Qdrant background warmup skipped: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_langsmith()
@@ -33,8 +42,9 @@ async def lifespan(app: FastAPI):
     load_generator()
     load_reranker()
     await init_db()
-    # Initialize embedder model asynchronously in worker thread so port binding & /health are instant
+    # Initialize embedder model and warm up Qdrant HTTP pool asynchronously so port binding & /health are instant
     asyncio.create_task(asyncio.to_thread(load_embedder))
+    asyncio.create_task(_warmup_qdrant())
     logger.info("Application startup complete (port ready, embedder loading in background)")
     yield
     await close_db()

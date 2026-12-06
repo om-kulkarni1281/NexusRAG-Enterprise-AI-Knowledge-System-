@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
 from app.db.models import RoleEnum, User
-from app.db.postgres import get_db
+from app.db.postgres import get_read_db
 from app.observability.drift_detector import detect_telemetry_drift, get_observability_overview
 from app.observability.eval_scheduler import (
     get_regression_matrix,
@@ -36,7 +36,7 @@ class EvalTriggerRequest(BaseModel):
 
 @router.get("/overview")
 async def get_overview_endpoint(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     """
@@ -61,7 +61,7 @@ async def get_overview_endpoint(
 
 @router.get("/drift")
 async def get_drift_endpoint(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     """
@@ -80,7 +80,7 @@ async def get_drift_endpoint(
 
 @router.get("/regression")
 async def get_regression_endpoint(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     _: User = Depends(_require_admin),
 ):
     """

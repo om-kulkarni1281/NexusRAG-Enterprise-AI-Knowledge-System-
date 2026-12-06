@@ -1,20 +1,13 @@
 import gc
 import os
-import torch
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-# Optimize PyTorch CPU memory
-torch.set_num_threads(1)
-try:
-    torch.set_grad_enabled(False)
-except Exception:
-    pass
-
 _MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 _tokenizer = None
 _model = None
+_torch = None
 
 
 def load_reranker() -> None:
@@ -23,7 +16,15 @@ def load_reranker() -> None:
 
 
 def get_reranker():
-    global _tokenizer, _model
+    global _tokenizer, _model, _torch
+    if _torch is None:
+        import torch
+        torch.set_num_threads(1)
+        try:
+            torch.set_grad_enabled(False)
+        except Exception:
+            pass
+        _torch = torch
     if _model is None or _tokenizer is None:
         logger.info("Lazy-loading reranker model via Transformers AutoModel...")
         from transformers import AutoTokenizer, AutoModelForSequenceClassification
@@ -46,7 +47,7 @@ def rerank(query: str, hits: list[dict], top_k: int = 5) -> list[dict]:
             pairs_q = [query] * len(hits)
             pairs_d = [hit["text"] for hit in hits]
             inputs = tokenizer(pairs_q, pairs_d, padding=True, truncation=True, max_length=512, return_tensors="pt")
-            with torch.inference_mode():
+            with _torch.inference_mode():
                 scores = model(**inputs).logits.squeeze(-1).numpy().tolist()
                 if isinstance(scores, float):
                     scores = [scores]

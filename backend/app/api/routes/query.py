@@ -62,10 +62,10 @@ async def query(
         from app.db.models import Document
         from sqlalchemy import select
         async with AsyncSessionLocal() as session:
-            q = select(Document).where(Document.name == body.focus_doc)
-            res = await session.execute(q)
-            doc = res.scalar_one_or_none()
-            if doc and doc.department != current_user.role:
+            await session.connection(execution_options={"isolation_level": "AUTOCOMMIT"})
+            q = select(Document.department).where(Document.name == body.focus_doc)
+            doc_dept = await session.scalar(q)
+            if doc_dept is not None and doc_dept != current_user.role:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="You don't have permission to focus on documents outside your department.",

@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.auth.jwt_handler import decode_token
 from app.db.models import RoleEnum, User
-from app.db.postgres import get_db
+from app.db.postgres import get_read_db
 
 _bearer_security = HTTPBearer(auto_error=False)
 
@@ -13,7 +13,7 @@ _bearer_security = HTTPBearer(auto_error=False)
 async def get_current_user(
     auth_header: HTTPAuthorizationCredentials | None = Depends(_bearer_security),
     access_token: str | None = Cookie(default=None),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
 ) -> User:
     token = None
     if auth_header and auth_header.credentials:

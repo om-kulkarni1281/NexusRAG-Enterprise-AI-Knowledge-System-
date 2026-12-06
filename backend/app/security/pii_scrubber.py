@@ -152,43 +152,28 @@ def scrub_text(text: str, mask_emails: bool = False) -> ScrubResult:
     output = text
 
     # 1. Private Key Blocks (Highest Priority - Full Block Replacement)
-    for m in _PRIVATE_KEY_BLOCK.finditer(output):
+    def _replace_private_key(match: re.Match) -> str:
         entities.append(PIIEntity(
             pii_type=PIIType.PRIVATE_KEY,
             redacted_preview="-----BEGIN PRIVATE KEY----- •••",
-            start=m.start(),
-            end=m.end(),
+            start=match.start(),
+            end=match.end(),
         ))
-    output = _PRIVATE_KEY_BLOCK.sub("[REDACTED_PRIVATE_KEY]", output)
+        return "[REDACTED_PRIVATE_KEY]"
+    output = _PRIVATE_KEY_BLOCK.sub(_replace_private_key, output)
 
     # 2. API Keys & Secrets
-    for m in _OPENAI_KEY.finditer(output):
+    def _replace_api_key(match: re.Match) -> str:
         entities.append(PIIEntity(
             pii_type=PIIType.API_KEY,
-            redacted_preview=_mask_preview(m.group(), PIIType.API_KEY),
+            redacted_preview=_mask_preview(match.group(), PIIType.API_KEY),
         ))
-    output = _OPENAI_KEY.sub("[REDACTED_API_KEY]", output)
+        return "[REDACTED_API_KEY]"
 
-    for m in _GOOGLE_KEY.finditer(output):
-        entities.append(PIIEntity(
-            pii_type=PIIType.API_KEY,
-            redacted_preview=_mask_preview(m.group(), PIIType.API_KEY),
-        ))
-    output = _GOOGLE_KEY.sub("[REDACTED_API_KEY]", output)
-
-    for m in _AWS_ACCESS_KEY.finditer(output):
-        entities.append(PIIEntity(
-            pii_type=PIIType.API_KEY,
-            redacted_preview=_mask_preview(m.group(), PIIType.API_KEY),
-        ))
-    output = _AWS_ACCESS_KEY.sub("[REDACTED_API_KEY]", output)
-
-    for m in _JWT_TOKEN.finditer(output):
-        entities.append(PIIEntity(
-            pii_type=PIIType.API_KEY,
-            redacted_preview=_mask_preview(m.group(), PIIType.API_KEY),
-        ))
-    output = _JWT_TOKEN.sub("[REDACTED_API_KEY]", output)
+    output = _OPENAI_KEY.sub(_replace_api_key, output)
+    output = _GOOGLE_KEY.sub(_replace_api_key, output)
+    output = _AWS_ACCESS_KEY.sub(_replace_api_key, output)
+    output = _JWT_TOKEN.sub(_replace_api_key, output)
 
     # Generic secret assignments (e.g. api_key: "abc...")
     def _replace_generic_secret(match: re.Match) -> str:
@@ -213,12 +198,13 @@ def scrub_text(text: str, mask_emails: bool = False) -> ScrubResult:
     output = _PASSWORD_ASSIGNMENT.sub(_replace_password, output)
 
     # 4. Social Security Numbers (SSN)
-    for m in _SSN_FORMATTED.finditer(output):
+    def _replace_formatted_ssn(match: re.Match) -> str:
         entities.append(PIIEntity(
             pii_type=PIIType.SSN,
-            redacted_preview=_mask_preview(m.group(), PIIType.SSN),
+            redacted_preview=_mask_preview(match.group(), PIIType.SSN),
         ))
-    output = _SSN_FORMATTED.sub("[REDACTED_SSN]", output)
+        return "[REDACTED_SSN]"
+    output = _SSN_FORMATTED.sub(_replace_formatted_ssn, output)
 
     def _replace_unformatted_ssn(match: re.Match) -> str:
         full = match.group(0)
@@ -245,21 +231,23 @@ def scrub_text(text: str, mask_emails: bool = False) -> ScrubResult:
     output = _CREDIT_CARD_CANDIDATE.sub(_replace_credit_cards, output)
 
     # 6. Phone Numbers
-    for m in _PHONE_NUMBER.finditer(output):
+    def _replace_phone(match: re.Match) -> str:
         entities.append(PIIEntity(
             pii_type=PIIType.PHONE_NUMBER,
-            redacted_preview=_mask_preview(m.group(), PIIType.PHONE_NUMBER),
+            redacted_preview=_mask_preview(match.group(), PIIType.PHONE_NUMBER),
         ))
-    output = _PHONE_NUMBER.sub("[REDACTED_PHONE]", output)
+        return "[REDACTED_PHONE]"
+    output = _PHONE_NUMBER.sub(_replace_phone, output)
 
     # 7. Optional Email Address Masking
     if mask_emails:
-        for m in _EMAIL_ADDRESS.finditer(output):
+        def _replace_email(match: re.Match) -> str:
             entities.append(PIIEntity(
                 pii_type=PIIType.EMAIL,
-                redacted_preview=_mask_preview(m.group(), PIIType.EMAIL),
+                redacted_preview=_mask_preview(match.group(), PIIType.EMAIL),
             ))
-        output = _EMAIL_ADDRESS.sub("[REDACTED_EMAIL]", output)
+            return "[REDACTED_EMAIL]"
+        output = _EMAIL_ADDRESS.sub(_replace_email, output)
 
     if entities:
         logger.info(

@@ -8,6 +8,22 @@ const api = axios.create({
   timeout: 45000,
 })
 
+let refreshPromise = null
+
+function isGuestAuthPath() {
+  if (typeof window === 'undefined') return false
+  const p = window.location.pathname
+  return p === '/login' || p === '/signup' || p === '/admin'
+}
+
+function hasCachedSession() {
+  try {
+    return Boolean(sessionStorage.getItem('nexus_user_session'))
+  } catch {
+    return false
+  }
+}
+
 api.interceptors.response.use(
   (res) => res,
   async (err) => {
@@ -22,10 +38,21 @@ api.interceptors.response.use(
       url.includes('/auth/refresh') ||
       url.includes('/auth/logout')
 
-    if (err.response?.status === 401 && !original._retry && !isAuthRoute) {
+    // On guest routes with no cached session, /auth/me 401 means logged out — avoid redundant /auth/refresh 401
+    const skipUnauthMeRefresh =
+      url.includes('/auth/me') && isGuestAuthPath() && !hasCachedSession()
+
+    if (err.response?.status === 401 && !original._retry && !isAuthRoute && !skipUnauthMeRefresh) {
       original._retry = true
       try {
-        await axios.post(`${baseURL}/auth/refresh`, {}, { withCredentials: true })
+        if (!refreshPromise) {
+          refreshPromise = axios
+            .post(`${baseURL}/auth/refresh`, {}, { withCredentials: true })
+            .finally(() => {
+              refreshPromise = null
+            })
+        }
+        await refreshPromise
         return api(original)
       } catch {
         return Promise.reject(err)

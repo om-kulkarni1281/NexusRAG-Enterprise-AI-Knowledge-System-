@@ -37,8 +37,13 @@ export default function LoginPage() {
         localStorage.removeItem('nexus_remember_email')
       }
 
-      await login(email.trim(), password)
-      const me = await getMe()
+      if (email.trim().toLowerCase().includes('admin')) {
+        import('./AdminPage').catch(() => {})
+      } else {
+        import('./ChatPage').catch(() => {})
+      }
+      const loginData = await login(email.trim(), password)
+      const me = loginData?.user ?? (await getMe())
       setUser(me)
 
       if (me.role === 'admin') {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react'
+import { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
 import { useQuery } from '../hooks/useQuery'
@@ -7,13 +7,14 @@ import ThinkingIndicator from '../components/ThinkingIndicator'
 import Chat from '../components/Chat'
 import BackHomeButton from '../components/BackHomeButton'
 import UserProfileMenu from '../components/UserProfileMenu'
-import CitationDrawer from '../components/CitationDrawer'
 import WorkspaceEmptyState from '../components/WorkspaceEmptyState'
 import WorkspaceHeader from '../components/WorkspaceHeader'
 import ThreadHistorySidebar from '../components/ThreadHistorySidebar'
 import { PanelRightIcon } from '../components/SidebarToggleIcon'
+import { clearDocumentCache } from '../services/documents'
 
-// Lazy-load heavy modals — only fetched when user actually opens them
+// Lazy-load heavy modals & drawers — only fetched when user actually opens them
+const CitationDrawer = lazy(() => import('../components/CitationDrawer'))
 const ExportModal = lazy(() => import('../components/ExportModal'))
 const CommandPalette = lazy(() => import('../components/CommandPalette'))
 const DocumentReaderModal = lazy(() => import('../components/DocumentReaderModal'))
@@ -181,17 +182,17 @@ export default function ChatPage() {
     return result
   }, [docs, docTypeFilter, docSearchQuery, docSortOrder])
 
-  function handleOpenComparison(initialA = null, initialB = null) {
+  const handleOpenComparison = useCallback((initialA = null, initialB = null) => {
     setComparisonDocs({ docA: initialA, docB: initialB })
     setComparisonModalOpen(true)
-  }
+  }, [])
 
-  function handleOpenAgentModal({ scenario = '', persona = 'auditor', focusDoc = null } = {}) {
+  const handleOpenAgentModal = useCallback(({ scenario = '', persona = 'auditor', focusDoc = null } = {}) => {
     setAgentModalConfig({ scenario, persona, focusDoc })
     setAgentModalOpen(true)
-  }
+  }, [])
 
-  function handleOpenDocumentReader(arg) {
+  const handleOpenDocumentReader = useCallback((arg) => {
     if (!arg) return
 
     let docIdOrName = ''
@@ -225,7 +226,20 @@ export default function ChatPage() {
       chunkId,
       snippet,
     })
-  }
+  }, [])
+
+  const sendQueryRef = useRef(sendQuery)
+  sendQueryRef.current = sendQuery
+  const focusDocRef = useRef(focusDoc)
+  focusDocRef.current = focusDoc
+
+  const handleOpenCitation = useCallback((idx, srcList) => {
+    setActiveCitation({ isOpen: true, index: idx, sources: srcList || [] })
+  }, [])
+
+  const handleSendWithCurrentFocus = useCallback((q) => {
+    sendQueryRef.current(q, true, focusDocRef.current?.name || focusDocRef.current)
+  }, [])
 
   const d = DEPT[user?.role]
   const suggestions = SUGGESTIONS[user?.role] ?? []
@@ -408,6 +422,11 @@ export default function ChatPage() {
     handleNewChat()
   }
 
+  const handleNewChatRef = useRef(handleNewChat)
+  handleNewChatRef.current = handleNewChat
+  const docSearchQueryRef = useRef(docSearchQuery)
+  docSearchQueryRef.current = docSearchQuery
+
   // Global Keyboard Shortcuts (⌘K palette, ⌘U upload, ⌘S left sidebar, ⌘D right docs, ⌘N new chat, ⌘M compare)
   useEffect(() => {
     function handleKeyDown(e) {
@@ -433,7 +452,7 @@ export default function ChatPage() {
         }
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault()
-        handleNewChat()
+        handleNewChatRef.current()
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'm') {
         e.preventDefault()
         setComparisonModalOpen((prev) => !prev)
@@ -451,7 +470,7 @@ export default function ChatPage() {
         setTimeout(() => docSearchInputRef.current?.focus(), 80)
       } else if (e.key === 'Escape' && document.activeElement === docSearchInputRef.current) {
         e.preventDefault()
-        if (docSearchQuery) {
+        if (docSearchQueryRef.current) {
           setDocSearchQuery('')
         } else {
           docSearchInputRef.current?.blur()
@@ -460,7 +479,7 @@ export default function ChatPage() {
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [threads, activeThreadId, isMobile])
+  }, [isMobile])
 
   return (
     <div
@@ -558,11 +577,11 @@ export default function ChatPage() {
                         suggestedQuestions={msg.suggestedQuestions}
                         precedingUserQuery={i > 0 && messages[i - 1]?.role === 'user' ? messages[i - 1].content : null}
                         isError={msg.isError}
-                        onOpenCitation={(idx, srcList) => setActiveCitation({ isOpen: true, index: idx, sources: srcList || [] })}
-                        onSelectSuggestion={(q) => sendQuery(q, true, focusDoc?.name || focusDoc)}
+                        onOpenCitation={handleOpenCitation}
+                        onSelectSuggestion={handleSendWithCurrentFocus}
                         onOpenReader={handleOpenDocumentReader}
-                        onOpenAgentAudit={(cfg) => handleOpenAgentModal(cfg)}
-                        onRetry={(q) => sendQuery(q, true, focusDoc?.name || focusDoc)}
+                        onOpenAgentAudit={handleOpenAgentModal}
+                        onRetry={handleSendWithCurrentFocus}
                       />
                   ))}
                   {thinking && (
@@ -1102,17 +1121,18 @@ export default function ChatPage() {
           )}
         </aside>
 
-      {/* Interactive Citation Inspector Drawer */}
-      <CitationDrawer
-        isOpen={activeCitation.isOpen}
-        onClose={() => setActiveCitation((prev) => ({ ...prev, isOpen: false }))}
-        sources={activeCitation.sources}
-        activeIndex={activeCitation.index}
-        onOpenDocumentReader={handleOpenDocumentReader}
-      />
-
-      {/* Corporate Export & Share Modal (0 MB RAM) */}
+      {/* Corporate Export & Share Modal & Drawers (Lazy Loaded) */}
       <Suspense fallback={null}>
+        {activeCitation.isOpen && (
+          <CitationDrawer
+            isOpen={activeCitation.isOpen}
+            onClose={() => setActiveCitation((prev) => ({ ...prev, isOpen: false }))}
+            sources={activeCitation.sources}
+            activeIndex={activeCitation.index}
+            onOpenDocumentReader={handleOpenDocumentReader}
+          />
+        )}
+
         {exportOpen && (
           <ExportModal
             isOpen={exportOpen}
@@ -1203,6 +1223,7 @@ export default function ChatPage() {
             user={user}
             initialFile={droppedFile}
             onUploadSuccess={() => {
+              clearDocumentCache()
               fetchDocs()
             }}
             onOpenReader={(doc) => handleOpenDocumentReader({ docIdOrName: doc.docIdOrName || doc.id || doc.filename })}

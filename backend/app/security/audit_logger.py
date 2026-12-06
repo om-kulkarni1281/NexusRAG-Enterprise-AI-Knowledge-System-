@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import SecurityAuditLog
@@ -252,44 +252,41 @@ def log_token_revocation(
 # Database Queries & Aggregations for Admin Dashboard
 # -----------------------------------------------------------------------------
 async def get_security_summary(db: AsyncSession) -> dict[str, Any]:
-    """Calculate executive security metrics and threat distributions."""
+    """Calculate executive security metrics and threat distributions in a single query."""
     now = datetime.now(timezone.utc)
     one_day_ago = now - timedelta(days=1)
     seven_days_ago = now - timedelta(days=7)
 
-    # 1. Total events in last 24h & 7d
-    total_24h = await db.scalar(
-        select(func.count(SecurityAuditLog.id)).where(SecurityAuditLog.created_at >= one_day_ago)
-    ) or 0
-
-    total_7d = await db.scalar(
-        select(func.count(SecurityAuditLog.id)).where(SecurityAuditLog.created_at >= seven_days_ago)
-    ) or 0
-
-    # 2. Critical events in 7d
-    critical_count = await db.scalar(
-        select(func.count(SecurityAuditLog.id))
+    in_24h_expr = case((SecurityAuditLog.created_at >= one_day_ago, 1), else_=0)
+    rows = (await db.execute(
+        select(
+            SecurityAuditLog.severity,
+            SecurityAuditLog.event_type,
+            in_24h_expr,
+            func.count(SecurityAuditLog.id),
+        )
         .where(SecurityAuditLog.created_at >= seven_days_ago)
-        .where(SecurityAuditLog.severity == "CRITICAL")
-    ) or 0
-
-    # 3. Severity breakdown (last 7d)
-    sev_rows = (await db.execute(
-        select(SecurityAuditLog.severity, func.count(SecurityAuditLog.id))
-        .where(SecurityAuditLog.created_at >= seven_days_ago)
-        .group_by(SecurityAuditLog.severity)
+        .group_by(SecurityAuditLog.severity, SecurityAuditLog.event_type, in_24h_expr)
     )).all()
-    severity_breakdown = {s: cnt for s, cnt in sev_rows}
 
-    # 4. Event type breakdown (last 7d)
-    ev_rows = (await db.execute(
-        select(SecurityAuditLog.event_type, func.count(SecurityAuditLog.id))
-        .where(SecurityAuditLog.created_at >= seven_days_ago)
-        .group_by(SecurityAuditLog.event_type)
-    )).all()
-    event_type_breakdown = {ev: cnt for ev, cnt in ev_rows}
+    total_24h = 0
+    total_7d = 0
+    critical_count = 0
+    severity_breakdown: dict[str, int] = {}
+    event_type_breakdown: dict[str, int] = {}
 
-    # 5. In-memory live stats (lockouts & blacklisted tokens)
+    for sev, ev_type, is_24h, cnt in rows:
+        cnt_int = int(cnt or 0)
+        total_7d += cnt_int
+        if is_24h:
+            total_24h += cnt_int
+        if sev == "CRITICAL":
+            critical_count += cnt_int
+        if sev:
+            severity_breakdown[sev] = severity_breakdown.get(sev, 0) + cnt_int
+        if ev_type:
+            event_type_breakdown[ev_type] = event_type_breakdown.get(ev_type, 0) + cnt_int
+
     live_stats = get_security_stats()
 
     return {
@@ -334,9 +331,12 @@ async def list_security_logs(
         query = query.where(cond)
         count_query = count_query.where(cond)
 
-    total = await db.scalar(count_query) or 0
     query = query.order_by(desc(SecurityAuditLog.created_at)).offset(offset).limit(limit)
-    rows = (await db.scalars(query)).all()
+    rows = list((await db.scalars(query)).all())
+    if offset == 0 and len(rows) < limit:
+        total = len(rows)
+    else:
+        total = await db.scalar(count_query) or 0
 
     items = [
         {
