@@ -1,3 +1,5 @@
+from urllib.parse import urlparse
+
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -5,6 +7,8 @@ from app.api.dependencies import get_current_user
 from app.db.models import RoleEnum, User
 from app.db.postgres import get_db
 from app.schemas.auth import (
+    ChangePasswordRequest,
+    ChangePasswordResponse,
     LoginRequest,
     SignupRequest,
     SignupResponse,
@@ -12,7 +16,9 @@ from app.schemas.auth import (
     UserResponse,
 )
 from app.services.auth_service import (
+    IncorrectCurrentPasswordError,
     authenticate_user,
+    change_user_password,
     create_tokens,
     register_user,
     revoke_refresh_token,
@@ -170,6 +176,46 @@ async def logout(
     response.delete_cookie("refresh_token", httponly=cookie_opts["httponly"], samesite=cookie_opts["samesite"], secure=cookie_opts["secure"])
 
 
+def _extract_bearer_token(request: Request) -> str | None:
+    auth_header = request.headers.get("authorization")
+    if auth_header and auth_header.lower().startswith("bearer "):
+        return auth_header.split(" ", 1)[1].strip()
+    return None
+
+
+def _verify_csrf_origin(request: Request) -> None:
+    """Validate Origin/Referer against allowed origins when cookie-based auth is used."""
+    if _extract_bearer_token(request):
+        return
+
+    source = request.headers.get("origin") or request.headers.get("referer")
+    if not source:
+        return
+
+    parsed = urlparse(source)
+    if not parsed.scheme or not parsed.netloc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="CSRF verification failed.",
+        )
+
+    source_origin = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+    allowed = {o.strip().rstrip("/").lower() for o in _s.cors_origin.split(",") if o.strip()}
+    host_header = (request.headers.get("host") or "").strip().lower()
+    if host_header:
+        allowed.add(f"{request.url.scheme.lower()}://{host_header}")
+        allowed.add(f"https://{host_header}")
+        allowed.add(f"http://{host_header}")
+    if parsed.hostname in ("localhost", "127.0.0.1"):
+        return
+
+    if source_origin not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="CSRF verification failed: untrusted origin.",
+        )
+
+
 @router.get("/me", response_model=UserResponse)
 @router.get("/me/", response_model=UserResponse, include_in_schema=False)
 async def me(current_user: User = Depends(get_current_user)):
@@ -179,4 +225,95 @@ async def me(current_user: User = Depends(get_current_user)):
         role=current_user.role,
         full_name=current_user.full_name,
         is_active=current_user.is_active,
+    )
+
+
+@router.post("/change-password", response_model=ChangePasswordResponse)
+@router.post("/change-password/", response_model=ChangePasswordResponse, include_in_schema=False)
+@limiter.limit("60/minute")
+async def change_password(
+    request: Request,
+    response: Response,
+    body: ChangePasswordRequest,
+    access_token: str | None = Cookie(default=None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.security.token_blacklist import (
+        check_password_change_lockout,
+        clear_password_change_attempts,
+        record_failed_password_change,
+        revoke_token,
+    )
+    from app.security.audit_logger import (
+        log_password_change_failed,
+        log_password_changed,
+    )
+
+    _verify_csrf_origin(request)
+    client_ip = request.client.host if request.client else "unknown"
+    user_id_str = str(current_user.id)
+
+    is_locked, remaining_secs = check_password_change_lockout(user_id_str)
+    if is_locked:
+        log_password_change_failed(
+            user_email=current_user.email,
+            reason="rate_limited",
+            client_ip=client_ip,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many failed password attempts. Please wait {max(1, remaining_secs // 60)} minutes and try again.",
+            headers={"Retry-After": str(remaining_secs)},
+        )
+
+    try:
+        updated_user = await change_user_password(
+            db=db,
+            user_id=current_user.id,
+            current_password=body.current_password,
+            new_password=body.new_password,
+        )
+    except IncorrectCurrentPasswordError:
+        attempts = record_failed_password_change(user_id_str, client_ip=client_ip)
+        log_password_change_failed(
+            user_email=current_user.email,
+            reason="incorrect_current_password",
+            attempt_count=attempts,
+            client_ip=client_ip,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect.",
+        )
+    except ValueError as exc:
+        log_password_change_failed(
+            user_email=current_user.email,
+            reason="policy_validation_failed",
+            client_ip=client_ip,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+
+    clear_password_change_attempts(user_id_str)
+
+    # Revoke active token by JTI immediately (DB refresh tokens deleted & token_version bumped above)
+    active_token = _extract_bearer_token(request) or access_token
+    if active_token:
+        revoke_token(active_token, reason="password_changed")
+
+    log_password_changed(
+        user_email=updated_user.email,
+        user_id=user_id_str,
+        client_ip=client_ip,
+    )
+
+    cookie_opts = _get_cookie_opts(request)
+    response.delete_cookie("access_token", httponly=cookie_opts["httponly"], samesite=cookie_opts["samesite"], secure=cookie_opts["secure"])
+    response.delete_cookie("refresh_token", httponly=cookie_opts["httponly"], samesite=cookie_opts["samesite"], secure=cookie_opts["secure"])
+
+    return ChangePasswordResponse(
+        message="Password changed successfully. Please log in again with your new password."
     )

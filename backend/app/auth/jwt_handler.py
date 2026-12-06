@@ -14,11 +14,12 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def create_access_token(user_id: str, role: str) -> str:
+def create_access_token(user_id: str, role: str, token_version: int = 0) -> str:
     payload = {
         "sub": user_id,
         "role": role,
         "type": "access",
+        "tv": int(token_version),
         "jti": uuid.uuid4().hex,
         "exp": _now() + timedelta(minutes=_s.jwt_access_token_expire_minutes),
         "iat": _now(),
@@ -26,10 +27,11 @@ def create_access_token(user_id: str, role: str) -> str:
     return jwt.encode(payload, _s.jwt_secret_key, algorithm=_s.jwt_algorithm)
 
 
-def create_refresh_token(user_id: str) -> str:
+def create_refresh_token(user_id: str, token_version: int = 0) -> str:
     payload = {
         "sub": user_id,
         "type": "refresh",
+        "tv": int(token_version),
         "jti": uuid.uuid4().hex,
         "exp": _now() + timedelta(days=_s.jwt_refresh_token_expire_days),
         "iat": _now(),

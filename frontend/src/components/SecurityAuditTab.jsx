@@ -44,6 +44,8 @@ const EVENT_TYPE_LABELS = {
   TOKEN_REVOKED: { label: 'Session Revoked', icon: '🔑' },
   ACCOUNT_UNLOCKED: { label: 'Account Restored', icon: '🔓' },
   USER_DEACTIVATED: { label: 'User Suspended', icon: '⛔' },
+  PASSWORD_CHANGED: { label: 'Password Changed', icon: '🔐' },
+  PASSWORD_CHANGE_FAILED: { label: 'Password Change Failed', icon: '⚠️' },
 }
 
 export default function SecurityAuditTab({ isDemoAdmin = false }) {

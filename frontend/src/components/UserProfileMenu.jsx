@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+import ChangePasswordModal from './ChangePasswordModal'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
 
@@ -46,6 +47,7 @@ export default function UserProfileMenu({ onOpenCommandPalette = null, onExport 
   const { isDark, toggleTheme } = useTheme()
   const navigate = useNavigate()
   const [isOpen, setIsOpen] = useState(false)
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false)
   const menuRef = useRef(null)
 
   const meta = DEPT_META[user?.role] ?? {
@@ -254,6 +256,31 @@ export default function UserProfileMenu({ onOpenCommandPalette = null, onExport 
 
           {/* Section: Quick Workspace Actions */}
           <div className="p-1.5 border-b border-black/5 dark:border-white/5 space-y-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false)
+                setIsChangePasswordOpen(true)
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors text-left"
+            >
+              <svg
+                className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={1.8}
+                  d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"
+                />
+              </svg>
+              <span>Change Password</span>
+            </button>
+
             {isAdmin && !isCurrentlyInAdmin && (
               <button
                 type="button"
@@ -366,6 +393,10 @@ export default function UserProfileMenu({ onOpenCommandPalette = null, onExport 
           </div>
         </div>
       )}
+      <ChangePasswordModal
+        isOpen={isChangePasswordOpen}
+        onClose={() => setIsChangePasswordOpen(false)}
+      />
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
 import ThemeToggle from '../components/ThemeToggle'
@@ -9,6 +9,17 @@ export default function LoginPage() {
   const { setUser } = useAuth()
   const { isDark } = useTheme()
   const navigate = useNavigate()
+  const location = useLocation()
+  const [successBanner, setSuccessBanner] = useState(
+    () => location.state?.passwordChangedMessage || null
+  )
+
+  useEffect(() => {
+    if (location.state?.passwordChangedMessage) {
+      setSuccessBanner(location.state.passwordChangedMessage)
+      navigate(location.pathname, { replace: true, state: {} })
+    }
+  }, [location.pathname, location.state, navigate])
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -102,6 +113,19 @@ export default function LoginPage() {
           <p className="text-xs uppercase tracking-widest text-violet-500 font-semibold mt-1">Enterprise AI Knowledge System</p>
           <p className={`text-xs ${isDark ? 'text-white/50' : 'text-slate-500'} mt-2`}>Sign in to access your authorized department workspace</p>
         </div>
+
+        {/* Password changed notice banner */}
+        {successBanner && (
+          <div
+            role="status"
+            className="mb-5 p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 text-xs flex items-start gap-2.5"
+          >
+            <svg className="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>{successBanner}</span>
+          </div>
+        )}
 
         {/* Error message banner */}
         {error && (

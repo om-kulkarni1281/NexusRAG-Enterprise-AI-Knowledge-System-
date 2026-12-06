@@ -36,7 +36,8 @@ api.interceptors.response.use(
       url.includes('/auth/login') ||
       url.includes('/auth/signup') ||
       url.includes('/auth/refresh') ||
-      url.includes('/auth/logout')
+      url.includes('/auth/logout') ||
+      url.includes('/auth/change-password')
 
     // On guest routes with no cached session, /auth/me 401 means logged out — avoid redundant /auth/refresh 401
     const skipUnauthMeRefresh =

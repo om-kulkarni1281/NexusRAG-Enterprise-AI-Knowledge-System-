@@ -47,10 +47,10 @@ async def init_db() -> None:
                   (SELECT count(*) FROM information_schema.columns
                    WHERE table_schema = 'public'
                      AND table_name = 'users'
-                     AND column_name IN ('full_name', 'last_login_at')) AS user_cols
+                     AND column_name IN ('full_name', 'last_login_at', 'password_changed_at', 'token_version')) AS user_cols
             """))
             row = check.first()
-            if row and row.rls_tables == 7 and row.user_cols == 2:
+            if row and row.rls_tables == 7 and row.user_cols == 4:
                 logger.info("Database schema and RLS verified (fast path)")
                 return
     except Exception as e:
@@ -61,6 +61,8 @@ async def init_db() -> None:
         try:
             await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name VARCHAR(255);"))
             await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP WITH TIME ZONE;"))
+            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMP WITH TIME ZONE;"))
+            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;"))
             
             # Ensure Row Level Security (RLS) is strictly enabled across all public tables
             for tbl in ("users", "refresh_tokens", "documents", "query_logs", "feedbacks", "security_audit_logs", "eval_results"):

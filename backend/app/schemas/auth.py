@@ -1,5 +1,5 @@
 from typing import Any
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from app.db.models import RoleEnum
 
 
@@ -63,3 +63,21 @@ class TokenResponse(BaseModel):
 class SignupResponse(BaseModel):
     message: str
     user: UserResponse
+
+
+class ChangePasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=12, max_length=128)
+    confirm_password: str | None = Field(default=None, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_confirmation(self) -> "ChangePasswordRequest":
+        if self.confirm_password is not None and self.new_password != self.confirm_password:
+            raise ValueError("New password and confirmation password do not match.")
+        return self
+
+
+class ChangePasswordResponse(BaseModel):
+    message: str

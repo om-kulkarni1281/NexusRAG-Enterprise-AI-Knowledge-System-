@@ -25,6 +25,8 @@ class SecurityEventType(str, Enum):
     TOKEN_REVOKED = "TOKEN_REVOKED"
     ACCOUNT_UNLOCKED = "ACCOUNT_UNLOCKED"
     USER_DEACTIVATED = "USER_DEACTIVATED"
+    PASSWORD_CHANGED = "PASSWORD_CHANGED"
+    PASSWORD_CHANGE_FAILED = "PASSWORD_CHANGE_FAILED"
 
 
 class SecuritySeverity(str, Enum):
@@ -245,6 +247,46 @@ def log_token_revocation(
         user_email=user_email,
         client_ip=client_ip,
         details={"reason": reason},
+    )
+
+
+def log_password_changed(
+    user_email: str,
+    user_id: str,
+    client_ip: str | None = None,
+    endpoint: str = "/api/v1/auth/change-password",
+) -> None:
+    """Log successful password change and full session revocation without recording secrets."""
+    log_security_event(
+        event_type=SecurityEventType.PASSWORD_CHANGED,
+        severity=SecuritySeverity.INFO,
+        endpoint=endpoint,
+        summary="User password changed and all active sessions revoked",
+        user_email=user_email,
+        client_ip=client_ip,
+        details={"user_id": user_id, "sessions_revoked": True},
+    )
+
+
+def log_password_change_failed(
+    user_email: str | None,
+    reason: str,
+    attempt_count: int | None = None,
+    client_ip: str | None = None,
+    endpoint: str = "/api/v1/auth/change-password",
+) -> None:
+    """Log rejected password change attempt without recording passwords or hashes."""
+    details: dict[str, Any] = {"reason": reason}
+    if attempt_count is not None:
+        details["attempt_count"] = attempt_count
+    log_security_event(
+        event_type=SecurityEventType.PASSWORD_CHANGE_FAILED,
+        severity=SecuritySeverity.HIGH if reason == "rate_limited" or (attempt_count or 0) >= 3 else SecuritySeverity.MEDIUM,
+        endpoint=endpoint,
+        summary=f"Password change rejected ({reason})",
+        user_email=user_email,
+        client_ip=client_ip,
+        details=details,
     )
 
 

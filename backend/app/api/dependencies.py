@@ -38,6 +38,11 @@ async def get_current_user(
     user = await db.scalar(select(User).where(User.id == payload["sub"]))
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+    if payload.get("tv", 0) != (user.token_version or 0):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has been invalidated due to a password change. Please log in again.",
+        )
     return user
 
 

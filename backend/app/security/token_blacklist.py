@@ -35,6 +35,12 @@ _failed_attempts: dict[str, list[float]] = {}
 # Mapping: email -> lockout expiration timestamp
 _locked_accounts: dict[str, float] = {}
 
+# Mapping: user_id -> list of failed password-change attempt timestamps
+_pwd_change_failed_attempts: dict[str, list[float]] = {}
+
+# Mapping: user_id -> password-change lockout expiration timestamp
+_pwd_change_lockouts: dict[str, float] = {}
+
 
 def _now_ts() -> float:
     return time.time()
@@ -64,6 +70,16 @@ def _purge_expired_entries() -> None:
         _failed_attempts[k] = [t for t in _failed_attempts[k] if t > cutoff]
         if not _failed_attempts[k]:
             del _failed_attempts[k]
+
+    # 4. Purge expired password-change lockouts and stale attempt records
+    expired_pwd_lockouts = [k for k, exp in _pwd_change_lockouts.items() if exp <= now]
+    for k in expired_pwd_lockouts:
+        del _pwd_change_lockouts[k]
+
+    for k in list(_pwd_change_failed_attempts.keys()):
+        _pwd_change_failed_attempts[k] = [t for t in _pwd_change_failed_attempts[k] if t > cutoff]
+        if not _pwd_change_failed_attempts[k]:
+            del _pwd_change_failed_attempts[k]
 
 
 # -----------------------------------------------------------------------------
@@ -267,6 +283,65 @@ def get_security_stats() -> dict:
         }
 
 
+def check_password_change_lockout(user_id: str) -> tuple[bool, int]:
+    """Check if password-change attempts are temporarily throttled for user_id."""
+    if not user_id:
+        return False, 0
+
+    now = _now_ts()
+    with _lock:
+        _purge_expired_entries()
+        lockout_until = _pwd_change_lockouts.get(user_id)
+        if lockout_until and lockout_until > now:
+            return True, int(lockout_until - now) + 1
+    return False, 0
+
+
+def record_failed_password_change(user_id: str, client_ip: str | None = None) -> int:
+    """Record a failed current-password verification during password change."""
+    if not user_id:
+        return 0
+
+    now = _now_ts()
+    with _lock:
+        _purge_expired_entries()
+        attempts = _pwd_change_failed_attempts.setdefault(user_id, [])
+        attempts.append(now)
+
+        cutoff = now - ATTEMPT_WINDOW_SECONDS
+        recent_attempts = [t for t in attempts if t > cutoff]
+        _pwd_change_failed_attempts[user_id] = recent_attempts
+        failed_count = len(recent_attempts)
+
+        logger.warning(
+            "Failed password change verification for user_id=%s (attempt %d/%d from ip=%s)",
+            user_id,
+            failed_count,
+            MAX_FAILED_ATTEMPTS,
+            client_ip,
+        )
+
+        if failed_count >= MAX_FAILED_ATTEMPTS:
+            _pwd_change_lockouts[user_id] = now + LOCKOUT_DURATION_SECONDS
+            logger.error(
+                "PASSWORD CHANGE THROTTLED: user_id=%s locked for %d seconds after %d failed attempts",
+                user_id,
+                LOCKOUT_DURATION_SECONDS,
+                failed_count,
+            )
+
+        return failed_count
+
+
+def clear_password_change_attempts(user_id: str) -> None:
+    """Clear failed password-change attempts after a successful password update."""
+    if not user_id:
+        return
+    with _lock:
+        _pwd_change_failed_attempts.pop(user_id, None)
+        _pwd_change_lockouts.pop(user_id, None)
+
+
 def clear_all_blacklist_data() -> None:
     """Reset all security structures (used primarily for test isolation)."""
     with _lock:
@@ -274,4 +349,6 @@ def clear_all_blacklist_data() -> None:
         _user_revocation_cutoffs.clear()
         _failed_attempts.clear()
         _locked_accounts.clear()
+        _pwd_change_failed_attempts.clear()
+        _pwd_change_lockouts.clear()
 
