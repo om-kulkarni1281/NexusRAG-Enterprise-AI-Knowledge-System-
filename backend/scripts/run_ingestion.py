@@ -18,7 +18,7 @@ import os
 logger = get_logger(__name__)
 _s = get_settings()
 
-_SYNC_DB_URL = _s.database_url.replace("+asyncpg", "+psycopg2")
+_SYNC_DB_URL = _s.sync_database_url
 
 DEPARTMENT_MAP = {
     "hr": "hr",

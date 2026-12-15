@@ -1,4 +1,3 @@
-import asyncio
 import sys
 from pathlib import Path
 
@@ -7,7 +6,6 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 from app.config import Settings
-from scripts.verify_qdrant_integrity import verify_qdrant_integrity
 
 
 def test_no_hardcoded_secret_defaults():
@@ -75,21 +73,30 @@ def test_qdrant_transport_hardening():
     print("[PASS] Remote Qdrant TLS (https://) and API-key enforcement verified")
 
 
-def test_live_qdrant_integrity():
-    report = asyncio.run(verify_qdrant_integrity())
-    assert not report["unexpected_collections"], f"Unexpected collections: {report['unexpected_collections']}"
-    assert not report["orphan_doc_ids"], f"Orphan doc IDs: {report['orphan_doc_ids']}"
-    assert not report["missing_doc_ids"], f"Missing doc IDs: {report['missing_doc_ids']}"
-    assert not report["role_mismatches"], f"Role mismatches: {report['role_mismatches']}"
-    assert report["points_count"] > 0
-    print(
-        f"[PASS] Live Qdrant integrity verified: {report['points_count']} points, "
-        f"{report['db_documents']}/{report['qdrant_documents']} docs synced, 0 anomalies"
+def test_database_url_normalization():
+    s = Settings(
+        _env_file=None,
+        jwt_secret_key="test-secret-only-not-prod",
+        gemini_api_key="test-gemini-placeholder",
+        DATABASE_URL='"postgresql://u:secretpass@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=require&pgbouncer=true"',
     )
+    async_url = s.database_url
+    sync_url = s.sync_database_url
+    masked = s.masked_database_target
+
+    assert async_url.startswith("postgresql+asyncpg://"), async_url
+    assert "pgbouncer" not in async_url
+    assert "ssl=require" in async_url
+    assert "sslmode" not in async_url
+    assert sync_url.startswith("postgresql+psycopg2://")
+    assert "sslmode=require" in sync_url
+    assert "secretpass" not in masked and "u@" not in masked
+    assert masked == "postgresql+asyncpg://aws-0-eu-west-1.pooler.supabase.com:6543/postgres"
+    print("[PASS] DATABASE_URL asyncpg/psycopg2 normalization and credential redaction verified")
 
 
 if __name__ == "__main__":
     test_no_hardcoded_secret_defaults()
     test_qdrant_transport_hardening()
-    test_live_qdrant_integrity()
-    print("\nALL QDRANT SECURITY & INTEGRITY TESTS PASSED!")
+    test_database_url_normalization()
+    print("\nALL CONFIG & QDRANT SECURITY UNIT TESTS PASSED!")

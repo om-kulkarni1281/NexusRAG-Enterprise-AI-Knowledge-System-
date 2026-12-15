@@ -1,7 +1,7 @@
-import os
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     postgres_db: str = "rag_db"
     postgres_host: str = "localhost"
     postgres_port: int = 5432
+    database_url_env: str | None = Field(default=None, validation_alias="DATABASE_URL")
 
     qdrant_host: str = "localhost"
     qdrant_port: int = 6333
@@ -94,17 +95,47 @@ class Settings(BaseSettings):
 
     @property
     def database_url(self) -> str:
-        raw = os.getenv("DATABASE_URL")
+        import os
+
+        raw = (self.database_url_env or os.getenv("DATABASE_URL") or "").strip().strip("'\"")
         if raw:
             if raw.startswith("postgres://"):
-                return raw.replace("postgres://", "postgresql+asyncpg://", 1)
-            if raw.startswith("postgresql://") and not raw.startswith("postgresql+asyncpg://"):
-                return raw.replace("postgresql://", "postgresql+asyncpg://", 1)
+                raw = raw.replace("postgres://", "postgresql+asyncpg://", 1)
+            elif raw.startswith("postgresql://") and not raw.startswith("postgresql+asyncpg://"):
+                raw = raw.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+            parsed = urlparse(raw)
+            if parsed.query:
+                params = []
+                for k, v in parse_qsl(parsed.query, keep_blank_values=True):
+                    kl = k.lower()
+                    if kl in ("pgbouncer", "connection_limit", "supa"):
+                        continue
+                    if kl == "sslmode":
+                        params.append(("ssl", v))
+                    else:
+                        params.append((k, v))
+                raw = urlunparse(parsed._replace(query=urlencode(params)))
             return raw
+
         return (
             f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
         )
+
+    @property
+    def sync_database_url(self) -> str:
+        url = self.database_url.replace("+asyncpg", "+psycopg2", 1)
+        parsed = urlparse(url)
+        if parsed.query:
+            params = [("sslmode" if k.lower() == "ssl" else k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True)]
+            url = urlunparse(parsed._replace(query=urlencode(params)))
+        return url
+
+    @property
+    def masked_database_target(self) -> str:
+        parsed = urlparse(self.database_url)
+        return f"{parsed.scheme}://{parsed.hostname or 'unknown'}:{parsed.port or 5432}{parsed.path}"
 
     @property
     def langsmith_enabled(self) -> bool:
@@ -121,6 +152,8 @@ def get_settings() -> Settings:
 
 
 def configure_langsmith() -> None:
+    import os
+
     s = get_settings()
     if s.langsmith_enabled:
         os.environ["LANGCHAIN_TRACING_V2"] = "true"

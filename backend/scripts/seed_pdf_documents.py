@@ -13,7 +13,7 @@ from app.ingestion.pipeline import ingest_file, rebuild_bm25_index
 from app.utils.pdf_generator import generate_document_pdf
 
 _s = get_settings()
-_SYNC_DB_URL = _s.database_url.replace("+asyncpg", "+psycopg2")
+_SYNC_DB_URL = _s.sync_database_url
 
 
 PDF_DEFS = [

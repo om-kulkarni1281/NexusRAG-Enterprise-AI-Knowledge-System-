@@ -24,8 +24,7 @@ def main() -> None:
     validate_new_password(new_password, email=args.email)
 
     s = get_settings()
-    url = s.database_url.replace("+asyncpg", "+psycopg2")
-    engine = create_engine(url)
+    engine = create_engine(s.sync_database_url)
 
     try:
         with Session(engine) as db:
