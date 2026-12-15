@@ -14,22 +14,7 @@ _client: AsyncQdrantClient | None = None
 
 def load_dense_client() -> None:
     global _client
-    if _s.qdrant_url:
-        _client = AsyncQdrantClient(
-            url=_s.qdrant_url,
-            api_key=_s.qdrant_api_key,
-            prefer_grpc=False,
-            check_compatibility=False,
-            timeout=15.0,
-        )
-    else:
-        _client = AsyncQdrantClient(
-            host=_s.qdrant_host,
-            port=_s.qdrant_port,
-            prefer_grpc=False,
-            check_compatibility=False,
-            timeout=15.0,
-        )
+    _client = AsyncQdrantClient(**_s.qdrant_client_kwargs(prefer_grpc=False, timeout=15.0))
     logger.info("Qdrant async client loaded (prefer_grpc=False, timeout=15.0)")
 
 

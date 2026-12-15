@@ -1,22 +1,24 @@
 import os
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+_LOCAL_QDRANT_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "qdrant", "host.docker.internal"})
 
 
 class Settings(BaseSettings):
-    postgres_user: str = "postgres.nrdcvbtpetultmpvicee"
-    postgres_password: str = "Omkar465011"
-    postgres_db: str = "postgres"
-    postgres_host: str = "aws-0-eu-west-1.pooler.supabase.com"
-    postgres_port: int = 6543
+    postgres_user: str = "rag_user"
+    postgres_password: str = ""
+    postgres_db: str = "rag_db"
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
 
     qdrant_host: str = "localhost"
     qdrant_port: int = 6333
-    qdrant_url: str | None = "https://044c5233-84a4-4c48-94c0-7d81b8786b16.us-west-2-0.aws.cloud.qdrant.io"
-    qdrant_api_key: str | None = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIiwic3ViamVjdCI6ImFwaS1rZXk6NThjOGNmMmMtMTI4NS00OGQzLTkzZWEtM2MzY2MyOTRmYTIyIn0.lGJQX-97W82WudccTuHI6srutCi83FCXTdhUK9gK70Q"
+    qdrant_url: str | None = None
+    qdrant_api_key: str | None = None
     qdrant_collection: str = "rag_documents"
 
     jwt_secret_key: str
@@ -35,7 +37,7 @@ class Settings(BaseSettings):
     app_env: str = "production"
     cors_origin: str = "https://nexus-rag-enterprise-ai-knowledge-s.vercel.app,http://localhost:5173"
 
-    langchain_tracing_v2: bool = True
+    langchain_tracing_v2: bool = False
     langchain_api_key: str = ""
     langchain_project: str = "rag-enterprise"
     langchain_endpoint: str = "https://api.smith.langchain.com"
@@ -46,6 +48,49 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    def qdrant_client_kwargs(
+        self,
+        *,
+        timeout: float = 15.0,
+        check_compatibility: bool = False,
+        prefer_grpc: bool | None = None,
+    ) -> dict:
+        """Build validated Qdrant client kwargs, enforcing HTTPS and API keys for remote clusters."""
+        kwargs: dict = {
+            "check_compatibility": check_compatibility,
+            "timeout": timeout,
+        }
+        if prefer_grpc is not None:
+            kwargs["prefer_grpc"] = prefer_grpc
+
+        raw_url = (self.qdrant_url or "").strip().rstrip("/")
+        raw_key = (self.qdrant_api_key or "").strip() or None
+
+        if raw_url:
+            parsed = urlparse(raw_url)
+            scheme = (parsed.scheme or "").lower()
+            hostname = (parsed.hostname or "").lower()
+            is_local = hostname in _LOCAL_QDRANT_HOSTS
+            if not is_local:
+                if scheme != "https":
+                    raise ValueError(
+                        "QDRANT_URL must use https:// for remote Qdrant clusters to protect API keys in transit."
+                    )
+                if not raw_key:
+                    raise ValueError(
+                        "QDRANT_API_KEY is required when connecting to a remote Qdrant cluster via QDRANT_URL."
+                    )
+            kwargs["url"] = raw_url
+            if raw_key:
+                kwargs["api_key"] = raw_key
+        else:
+            kwargs["host"] = self.qdrant_host
+            kwargs["port"] = self.qdrant_port
+            if raw_key:
+                kwargs["api_key"] = raw_key
+
+        return kwargs
 
     @property
     def database_url(self) -> str:

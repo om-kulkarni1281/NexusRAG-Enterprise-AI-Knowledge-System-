@@ -13,10 +13,7 @@ from app.ingestion.pipeline import ingest_file, rebuild_bm25_index
 from app.utils.pdf_generator import generate_document_pdf
 
 _s = get_settings()
-_SYNC_DB_URL = (
-    f"postgresql+psycopg2://{_s.postgres_user}:{_s.postgres_password}"
-    f"@{_s.postgres_host}:{_s.postgres_port}/{_s.postgres_db}"
-)
+_SYNC_DB_URL = _s.database_url.replace("+asyncpg", "+psycopg2")
 
 
 PDF_DEFS = [

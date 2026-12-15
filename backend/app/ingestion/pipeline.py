@@ -30,20 +30,7 @@ _collection_verified = False
 def _get_sync_qdrant_client() -> QdrantClient:
     global _sync_qdrant_client
     if _sync_qdrant_client is None:
-        if _s.qdrant_url:
-            _sync_qdrant_client = QdrantClient(
-                url=_s.qdrant_url,
-                api_key=_s.qdrant_api_key,
-                check_compatibility=False,
-                timeout=15.0,
-            )
-        else:
-            _sync_qdrant_client = QdrantClient(
-                host=_s.qdrant_host,
-                port=_s.qdrant_port,
-                check_compatibility=False,
-                timeout=15.0,
-            )
+        _sync_qdrant_client = QdrantClient(**_s.qdrant_client_kwargs(timeout=15.0))
     return _sync_qdrant_client
 
 
