@@ -1,7 +1,9 @@
+import subprocess
 import sys
 from pathlib import Path
 
 backend_dir = str(Path(__file__).resolve().parent.parent)
+repo_root = Path(__file__).resolve().parents[2]
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
@@ -95,8 +97,30 @@ def test_database_url_normalization():
     print("[PASS] DATABASE_URL asyncpg/psycopg2 normalization and credential redaction verified")
 
 
+def test_env_and_gitignore_hygiene():
+    root_gitignore = (repo_root / ".gitignore").read_text(encoding="utf-8")
+    backend_gitignore = (repo_root / "backend" / ".gitignore").read_text(encoding="utf-8")
+    for text in (root_gitignore, backend_gitignore):
+        assert ".env" in text
+        assert ".env.*" in text
+
+    tracked_env = subprocess.check_output(
+        ["git", "ls-files", "*env*"],
+        cwd=repo_root,
+        text=True,
+    ).splitlines()
+    for path in tracked_env:
+        assert path.endswith(".env.example") or "audit_phase1_env" in path, f"Sensitive env file tracked: {path}"
+
+    env_example = (repo_root / "backend" / ".env.example").read_text(encoding="utf-8")
+    assert "JWT_SECRET_KEY=changeme" not in env_example
+    assert "POSTGRES_PASSWORD=changeme" not in env_example
+    print("[PASS] .gitignore coverage and untracked .env hygiene verified")
+
+
 if __name__ == "__main__":
     test_no_hardcoded_secret_defaults()
     test_qdrant_transport_hardening()
     test_database_url_normalization()
+    test_env_and_gitignore_hygiene()
     print("\nALL CONFIG & QDRANT SECURITY UNIT TESTS PASSED!")

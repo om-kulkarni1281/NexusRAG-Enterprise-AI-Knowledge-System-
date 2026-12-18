@@ -18,6 +18,9 @@ async def test_env_and_connections():
     print(f"QDRANT_API_KEY set: {bool(settings.qdrant_api_key)}")
     print(f"GEMINI_API_KEY set: {bool(settings.gemini_api_key)}")
     print(f"JWT_SECRET_KEY set: {bool(settings.jwt_secret_key)}")
+    jwt_len = len((settings.jwt_secret_key or "").strip())
+    jwt_strong = jwt_len >= 32 and (settings.jwt_secret_key or "").strip().lower() not in {"changeme", "secret"}
+    print(f"JWT_SECRET_KEY strong (>=32 chars, non-placeholder): {jwt_strong} (len={jwt_len})")
 
     print("\n=== Testing PostgreSQL Database Connectivity ===")
     try:

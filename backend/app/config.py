@@ -137,6 +137,18 @@ class Settings(BaseSettings):
         parsed = urlparse(self.database_url)
         return f"{parsed.scheme}://{parsed.hostname or 'unknown'}:{parsed.port or 5432}{parsed.path}"
 
+    def warn_weak_configuration(self, log) -> None:
+        """Emit non-sensitive warnings for insecure placeholder or weak secrets."""
+        jwt_key = (self.jwt_secret_key or "").strip()
+        if jwt_key.lower() in {"changeme", "secret", "dev-secret", "<generate-via-openssl-rand-hex-32>"} or len(jwt_key) < 32:
+            log.warning(
+                "SECURITY WARNING: JWT_SECRET_KEY is weak or uses a placeholder value (length=%d). "
+                "Generate a 32+ byte random secret (e.g. openssl rand -hex 32) in .env / deployment settings.",
+                len(jwt_key),
+            )
+        if self.qdrant_url and not (self.qdrant_api_key or "").strip():
+            log.warning("SECURITY WARNING: QDRANT_URL is configured without QDRANT_API_KEY.")
+
     @property
     def langsmith_enabled(self) -> bool:
         return (

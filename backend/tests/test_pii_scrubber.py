@@ -82,7 +82,7 @@ def test_api_keys_and_secret_redaction():
     assert "[REDACTED_API_KEY]" in res_aws.scrubbed_text
     assert "AKIA" not in res_aws.scrubbed_text
 
-    # JWT Token
+    # Public RFC 7519 documentation specimen JWT (NOT a real credential)
     jwt_sample = "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
     res_jwt = scrub_text(jwt_sample)
     print("  [+] JWT Token scrubbed:", res_jwt.scrubbed_text)

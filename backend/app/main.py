@@ -36,6 +36,7 @@ async def _warmup_qdrant() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_langsmith()
+    _s.warn_weak_configuration(logger)
     init_semaphore()
     load_dense_client()
     load_sparse_index()
